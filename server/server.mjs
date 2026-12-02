@@ -1,0 +1,482 @@
+/* Brewlog API — the self-hosted replacement for Supabase.
+ *
+ * It answers the same handful of calls js/supabase.js and js/auth.js make
+ * (a PostgREST-shaped /rest/v1, /storage/v1 for bag photos, /auth/v1/user and
+ * the gemini-proxy function), so the app needs only small changes. Data lives
+ * in one SQLite file and a folder of images under DATA_DIR.
+ *
+ * Identity comes from Cloudflare Access (see access.mjs). The access rules
+ * are the ones schema.sql used to enforce with row-level security:
+ *   read   your own rows; everything if admin; members who share, if approved
+ *   write  your own rows if approved; anything if admin
+ *
+ * No dependencies: node:http, node:sqlite, node:crypto. Node 24+.
+ */
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { identify, configured as accessConfigured } from './access.mjs';
+
+const PORT = Number(process.env.PORT || 8080);
+const DATA_DIR = process.env.DATA_DIR || '/data';
+const IMG_DIR = path.join(DATA_DIR, 'images');
+const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+const GEMINI_KEY = process.env.GEMINI_API_KEY || '';
+const BUCKET = 'bag-images';
+const ROW_TABLES = new Set(['beans', 'cafes', 'brews']);
+const MAX_JSON = 5 * 1024 * 1024;
+const MAX_IMAGE = 10 * 1024 * 1024;
+const MAX_GEMINI = 40 * 1024 * 1024;
+
+fs.mkdirSync(IMG_DIR, { recursive: true });
+
+/* ------------------------------------------------------------ database -- */
+
+export const db = new DatabaseSync(path.join(DATA_DIR, 'brewlog.db'));
+db.exec(`
+  pragma journal_mode = wal;
+  pragma busy_timeout = 5000;
+  create table if not exists users (
+    id         text primary key,
+    email      text not null unique,
+    created_at text not null
+  );
+  create table if not exists profiles (
+    user_id      text primary key,
+    display_name text not null default '',
+    share_log    integer not null default 0,
+    approved     integer not null default 1,
+    is_admin     integer not null default 0,
+    created_at   text not null,
+    updated_at   text not null
+  );
+  create table if not exists rows (
+    tbl        text not null,
+    id         text not null,
+    user_id    text not null,
+    updated_at text not null,
+    data       text not null,
+    primary key (tbl, id)
+  );
+  create index if not exists rows_tbl_updated on rows (tbl, updated_at);
+  create table if not exists settings (
+    user_id    text primary key,
+    data       text not null default '{}',
+    updated_at text not null
+  );
+  create table if not exists meta (k text primary key, v text not null);
+`);
+
+/* Signing secret for short-lived image links; kept so links survive restarts. */
+let SIGN_KEY = db.prepare(`select v from meta where k = 'sign_key'`).get()?.v;
+if (!SIGN_KEY) {
+  SIGN_KEY = crypto.randomBytes(32).toString('hex');
+  db.prepare(`insert into meta (k, v) values ('sign_key', ?)`).run(SIGN_KEY);
+}
+
+/* One clock, strictly increasing: sync pulls with `updated_at >= watermark`,
+   so two writes must never share or reverse a timestamp. */
+let lastStamp = 0;
+export function stamp() {
+  lastStamp = Math.max(Date.now(), lastStamp + 1);
+  return new Date(lastStamp).toISOString();
+}
+
+function tx(fn) {
+  db.exec('begin immediate');
+  try { const r = fn(); db.exec('commit'); return r; }
+  catch (err) { db.exec('rollback'); throw err; }
+}
+
+/* --------------------------------------------------------------- users -- */
+
+function profileOut(p) {
+  return p && {
+    user_id: p.user_id,
+    display_name: p.display_name,
+    share_log: !!p.share_log,
+    approved: !!p.approved,
+    is_admin: !!p.is_admin,
+    created_at: p.created_at,
+    updated_at: p.updated_at,
+  };
+}
+
+const getProfile = (id) => db.prepare('select * from profiles where user_id = ?').get(id);
+
+/** The user for this email, created (with a profile) on first sight. */
+function userFor(email) {
+  let u = db.prepare('select * from users where email = ?').get(email);
+  if (!u) {
+    u = tx(() => {
+      const now = stamp();
+      const id = crypto.randomUUID();
+      db.prepare('insert into users (id, email, created_at) values (?, ?, ?)').run(id, email, now);
+      return { id, email, created_at: now };
+    });
+  }
+  if (!getProfile(u.id)) {
+    /* Getting past Cloudflare Access is the approval, so new members are in.
+       The first account (or ADMIN_EMAIL) is the admin. */
+    const anyAdmin = db.prepare('select 1 from profiles where is_admin = 1').get();
+    const admin = (ADMIN_EMAIL ? email === ADMIN_EMAIL : !anyAdmin) ? 1 : 0;
+    const now = stamp();
+    db.prepare(`insert or ignore into profiles
+      (user_id, display_name, share_log, approved, is_admin, created_at, updated_at)
+      values (?, '', 0, 1, ?, ?, ?)`).run(u.id, admin, now, now);
+  }
+  const p = getProfile(u.id);
+  return { id: u.id, email: u.email, admin: !!p.is_admin, approved: !!(p.approved || p.is_admin) };
+}
+
+function sharers() {
+  return new Set(db.prepare('select user_id from profiles where share_log = 1').all().map(r => r.user_id));
+}
+
+function canRead(me, owner, shared) {
+  return owner === me.id || me.admin || (me.approved && shared.has(owner));
+}
+const canWrite = (me, owner) => (owner === me.id && me.approved) || me.admin;
+
+/* ------------------------------------------------------------- helpers -- */
+
+class HttpError extends Error {
+  constructor(status, message, code) { super(message); this.status = status; this.code = code; }
+}
+
+function send(res, status, body, headers = {}) {
+  const isBuf = Buffer.isBuffer(body);
+  const payload = body === null || body === undefined ? '' : isBuf ? body : JSON.stringify(body);
+  res.writeHead(status, {
+    'Content-Type': isBuf ? 'application/octet-stream' : 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    ...headers,
+  });
+  res.end(payload);
+}
+
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) { reject(new HttpError(413, 'That is too large')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+async function readJSON(req) {
+  const buf = await readBody(req, MAX_JSON);
+  if (!buf.length) return null;
+  try { return JSON.parse(buf.toString('utf8')); }
+  catch { throw new HttpError(400, 'Body is not valid JSON', 'PGRST102'); }
+}
+
+/** `user_id=eq.<x>` style filters → { column: value } (eq only). */
+function eqFilters(params) {
+  const out = {};
+  for (const [k, v] of params) {
+    if (['select', 'order', 'limit'].includes(k)) continue;
+    const m = /^eq\.(.*)$/s.exec(v);
+    if (m) out[k] = m[1];
+  }
+  return out;
+}
+
+const ID_RE = /^[A-Za-z0-9-]{1,64}$/;
+
+/* --------------------------------------------------------------- /rest -- */
+
+function selectRows(me, table, params) {
+  const since = /^gte\.(.+)$/.exec(params.get('updated_at') || '')?.[1] || '';
+  const limit = Math.min(Number(params.get('limit')) || 1e9, 1e9);
+  const rows = db.prepare(
+    'select user_id, data from rows where tbl = ? and updated_at >= ? order by updated_at asc'
+  ).all(table, since);
+  const shared = sharers();
+  const out = [];
+  for (const r of rows) {
+    if (!canRead(me, r.user_id, shared)) continue;
+    out.push(JSON.parse(r.data));
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function upsertRows(me, table, body) {
+  const list = Array.isArray(body) ? body : [body];
+  const get = db.prepare('select user_id, data from rows where tbl = ? and id = ?');
+  const plan = [];
+  for (const row of list) {
+    if (!row || typeof row !== 'object' || !ID_RE.test(String(row.id || ''))) {
+      throw new HttpError(400, 'Every row needs a valid id', '22P02');
+    }
+    const existing = get.get(table, row.id);
+    const owner = existing ? existing.user_id : (row.user_id || me.id);
+    if (!canWrite(me, owner) || (row.user_id && row.user_id !== owner && !me.admin)) {
+      throw new HttpError(403, `new row violates row-level security policy for table "${table}"`, '42501');
+    }
+    plan.push({ row, existing: existing ? JSON.parse(existing.data) : null, owner });
+  }
+  tx(() => {
+    const put = db.prepare(`insert into rows (tbl, id, user_id, updated_at, data) values (?, ?, ?, ?, ?)
+      on conflict (tbl, id) do update set user_id = excluded.user_id,
+        updated_at = excluded.updated_at, data = excluded.data`);
+    for (const { row, existing, owner } of plan) {
+      const at = stamp();
+      const merged = {
+        ...(existing || {}),
+        ...row,
+        user_id: owner,
+        created_at: existing?.created_at || row.created_at || at,
+        updated_at: at,
+      };
+      put.run(table, merged.id, owner, at, JSON.stringify(merged));
+    }
+  });
+}
+
+function deleteRows(me, table, params) {
+  const f = eqFilters(params);
+  if (!f.id && !f.user_id) throw new HttpError(400, 'A filter is required');
+  const rows = db.prepare('select id, user_id from rows where tbl = ?').all(table)
+    .filter(r => (!f.id || r.id === f.id) && (!f.user_id || r.user_id === f.user_id));
+  const del = db.prepare('delete from rows where tbl = ? and id = ?');
+  tx(() => { for (const r of rows) if (canWrite(me, r.user_id)) del.run(table, r.id); });
+}
+
+function selectProfiles(me) {
+  const rows = (me.approved || me.admin)
+    ? db.prepare('select * from profiles').all()
+    : db.prepare('select * from profiles where user_id = ?').all(me.id);
+  return rows.map(profileOut);
+}
+
+function upsertProfiles(me, body) {
+  const list = Array.isArray(body) ? body : [body];
+  tx(() => {
+    for (const row of list) {
+      if (!row || row.user_id !== me.id) {
+        throw new HttpError(403, 'new row violates row-level security policy for table "profiles"', '42501');
+      }
+      const cur = getProfile(me.id);
+      db.prepare('update profiles set display_name = ?, share_log = ?, updated_at = ? where user_id = ?').run(
+        row.display_name !== undefined ? String(row.display_name).slice(0, 80) : cur.display_name,
+        row.share_log !== undefined ? (row.share_log ? 1 : 0) : cur.share_log,
+        stamp(), me.id);
+    }
+  });
+}
+
+function patchProfiles(me, params, body) {
+  const target = eqFilters(params).user_id;
+  if (!target) throw new HttpError(400, 'user_id filter is required');
+  if (!me.admin && target !== me.id) return;          // RLS: silently matches nothing
+  const cur = getProfile(target);
+  if (!cur) return;
+  const next = { ...cur };
+  if (body?.display_name !== undefined) next.display_name = String(body.display_name).slice(0, 80);
+  if (body?.share_log !== undefined) next.share_log = body.share_log ? 1 : 0;
+  if (me.admin && target !== me.id) {
+    if (body?.approved !== undefined) next.approved = body.approved ? 1 : 0;
+    if (body?.is_admin !== undefined) next.is_admin = body.is_admin ? 1 : 0;
+  }
+  db.prepare(`update profiles set display_name = ?, share_log = ?, approved = ?, is_admin = ?,
+    updated_at = ? where user_id = ?`).run(next.display_name, next.share_log, next.approved,
+    next.is_admin, stamp(), target);
+}
+
+function deleteProfiles(me, params) {
+  const target = eqFilters(params).user_id;
+  if (!target || !me.admin || target === me.id) return;
+  db.prepare('delete from profiles where user_id = ?').run(target);
+}
+
+function selectSettings(me) {
+  const r = db.prepare('select * from settings where user_id = ?').get(me.id);
+  return r ? [{ user_id: r.user_id, data: JSON.parse(r.data), updated_at: r.updated_at }] : [];
+}
+
+function upsertSettings(me, body) {
+  const row = Array.isArray(body) ? body[0] : body;
+  if (!row || row.user_id !== me.id) {
+    throw new HttpError(403, 'new row violates row-level security policy for table "settings"', '42501');
+  }
+  db.prepare(`insert into settings (user_id, data, updated_at) values (?, ?, ?)
+    on conflict (user_id) do update set data = excluded.data, updated_at = excluded.updated_at`)
+    .run(me.id, JSON.stringify(row.data ?? {}), stamp());
+}
+
+async function handleRest(req, res, me, table, params) {
+  const m = req.method;
+  if (ROW_TABLES.has(table)) {
+    if (m === 'GET') return send(res, 200, selectRows(me, table, params));
+    if (m === 'POST') { upsertRows(me, table, await readJSON(req)); return send(res, 201, null); }
+    if (m === 'DELETE') { deleteRows(me, table, params); return send(res, 204, null); }
+  } else if (table === 'profiles') {
+    if (m === 'GET') return send(res, 200, selectProfiles(me));
+    if (m === 'POST') { upsertProfiles(me, await readJSON(req)); return send(res, 201, null); }
+    if (m === 'PATCH') { patchProfiles(me, params, await readJSON(req)); return send(res, 204, null); }
+    if (m === 'DELETE') { deleteProfiles(me, params); return send(res, 204, null); }
+  } else if (table === 'settings') {
+    if (m === 'GET') return send(res, 200, selectSettings(me));
+    if (m === 'POST') { upsertSettings(me, await readJSON(req)); return send(res, 201, null); }
+  } else {
+    throw new HttpError(404, `Could not find the table 'public.${table}' in the schema cache`, 'PGRST205');
+  }
+  throw new HttpError(405, 'Method not allowed');
+}
+
+/* ------------------------------------------------------------ /storage -- */
+
+/* <owner-uuid>/<file>.jpg — nothing else is a valid object name. */
+const OBJ_RE = /^([0-9a-f-]{36})\/([A-Za-z0-9._-]{1,120})$/;
+
+function objectPath(raw) {
+  let p;
+  try { p = decodeURIComponent(raw); } catch { throw new HttpError(400, 'Bad object path'); }
+  const m = OBJ_RE.exec(p);
+  if (!m || m[2].startsWith('.')) throw new HttpError(400, 'Bad object path');
+  return { rel: p, owner: m[1], file: path.join(IMG_DIR, m[1], m[2]) };
+}
+
+function sign(rel, exp) {
+  return crypto.createHmac('sha256', SIGN_KEY).update(`${rel}\n${exp}`).digest('base64url');
+}
+
+function imageType(buf) {
+  if (buf[0] === 0xff && buf[1] === 0xd8) return 'image/jpeg';
+  if (buf.subarray(0, 4).toString('hex') === '89504e47') return 'image/png';
+  if (buf.subarray(0, 4).toString() === 'RIFF' && buf.subarray(8, 12).toString() === 'WEBP') return 'image/webp';
+  return '';
+}
+
+async function handleStorage(req, res, me, rest, params) {
+  // POST object/bag-images/<path>          upload (your own folder only)
+  // POST object/sign/bag-images/<path>     mint a short-lived link
+  // GET  object/sign/bag-images/<path>?token=…   fetch through that link
+  const signRe = new RegExp(`^object/sign/${BUCKET}/(.+)$`);
+  const upRe = new RegExp(`^object/${BUCKET}/(.+)$`);
+  let m;
+  if ((m = signRe.exec(rest))) {
+    const obj = objectPath(m[1]);
+    if (req.method === 'POST') {
+      if (!canRead(me, obj.owner, sharers())) throw new HttpError(403, 'Not allowed to read that image');
+      if (!fs.existsSync(obj.file)) throw new HttpError(404, 'Object not found');
+      const body = await readJSON(req);
+      const ttl = Math.min(Math.max(Number(body?.expiresIn) || 300, 10), 3600);
+      const exp = Math.floor(Date.now() / 1000) + ttl;
+      const q = new URLSearchParams({ token: `${exp}.${sign(obj.rel, exp)}` });
+      return send(res, 200, { signedURL: `/object/sign/${BUCKET}/${encodeURI(obj.rel)}?${q}` });
+    }
+    if (req.method === 'GET') {
+      const [exp, sig] = String(params.get('token') || '').split('.');
+      const want = Buffer.from(sign(obj.rel, Number(exp)));
+      const got = Buffer.from(String(sig || ''));
+      const good = Number(exp) > Date.now() / 1000 &&
+        got.length === want.length && crypto.timingSafeEqual(got, want);
+      if (!good) throw new HttpError(403, 'That image link has expired');
+      let buf;
+      try { buf = fs.readFileSync(obj.file); } catch { throw new HttpError(404, 'Object not found'); }
+      return send(res, 200, buf, {
+        'Content-Type': imageType(buf) || 'application/octet-stream',
+        'Cache-Control': 'private, max-age=300',
+      });
+    }
+  } else if ((m = upRe.exec(rest)) && req.method === 'POST') {
+    const obj = objectPath(m[1]);
+    if (obj.owner !== me.id || !me.approved) throw new HttpError(403, 'You can only upload to your own folder');
+    const buf = await readBody(req, MAX_IMAGE);
+    if (!imageType(buf)) throw new HttpError(415, 'Only JPEG, PNG or WebP images');
+    fs.mkdirSync(path.dirname(obj.file), { recursive: true });
+    const tmp = obj.file + '.tmp-' + process.pid;
+    fs.writeFileSync(tmp, buf);
+    fs.renameSync(tmp, obj.file);
+    return send(res, 200, { Key: `${BUCKET}/${obj.rel}` });
+  }
+  throw new HttpError(404, 'Not found');
+}
+
+/* ------------------------------------------------------- gemini proxy -- */
+
+async function handleGemini(req, res, me, params) {
+  if (!me.approved) throw new HttpError(403, 'Your account is waiting for approval');
+  const p = params.get('path') || '';
+  const allowed =
+    (req.method === 'GET' && /^\/v1beta\/models(\?pageSize=\d{1,4})?$/.test(p)) ||
+    (req.method === 'POST' && (/^\/v1beta\/models\/[A-Za-z0-9._-]+:generateContent$/.test(p) ||
+      p === '/v1beta/interactions'));
+  if (!allowed) return send(res, 400, { error: { message: 'Bad path' } });
+  if (!GEMINI_KEY) {
+    return send(res, 503, { error: { message: 'AI features are off: no Gemini key on the server. Add your own key in Settings.' } });
+  }
+  const body = req.method === 'POST' ? await readBody(req, MAX_GEMINI) : undefined;
+  const up = await fetch('https://generativelanguage.googleapis.com' + p, {
+    method: req.method,
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_KEY },
+    body,
+    signal: AbortSignal.timeout(180_000),
+  });
+  const out = Buffer.from(await up.arrayBuffer());
+  return send(res, up.status, out, { 'Content-Type': up.headers.get('content-type') || 'application/json' });
+}
+
+/* -------------------------------------------------------------- router -- */
+
+async function route(req, res) {
+  const url = new URL(req.url, 'http://local');
+  const p = url.pathname;
+
+  if (p === '/healthz') {
+    db.prepare('select 1').get();
+    return send(res, 200, { ok: true, access: accessConfigured });
+  }
+
+  // Signed image links are their own authorisation (the token), so a photo
+  // can load in an <img> without the API session dance.
+  const isSignedGet = req.method === 'GET' && p.startsWith('/storage/v1/object/sign/');
+  if (isSignedGet) return handleStorage(req, res, null, p.slice('/storage/v1/'.length), url.searchParams);
+
+  const email = await identify(req);
+  if (!email) {
+    return send(res, 401, { code: 'not_signed_in', message: 'Sign in to sync', msg: 'Sign in to sync' });
+  }
+  const me = userFor(email);
+
+  if (p === '/auth/v1/user' && req.method === 'GET') {
+    return send(res, 200, { id: me.id, email: me.email, role: 'authenticated' });
+  }
+  let m;
+  if ((m = /^\/rest\/v1\/([a-z_]+)$/.exec(p))) return handleRest(req, res, me, m[1], url.searchParams);
+  if (p.startsWith('/storage/v1/')) return handleStorage(req, res, me, p.slice('/storage/v1/'.length), url.searchParams);
+  if (p === '/functions/v1/gemini-proxy') return handleGemini(req, res, me, url.searchParams);
+  throw new HttpError(404, 'Not found');
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    await route(req, res);
+  } catch (err) {
+    const status = err instanceof HttpError ? err.status : 500;
+    if (status >= 500) console.error('[api]', req.method, req.url.split('?')[0], err);
+    if (!res.headersSent) {
+      send(res, status, { code: err.code || String(status), message: status >= 500 ? 'Server error' : err.message });
+    } else res.destroy();
+  }
+});
+
+if (process.argv[1] && import.meta.url.endsWith(path.basename(process.argv[1]))) {
+  server.listen(PORT, () => {
+    console.log(`[api] listening on :${PORT}, data in ${DATA_DIR}, Access ${accessConfigured ? 'on' : 'NOT CONFIGURED (all requests refused)'}`);
+  });
+  const stop = () => server.close(() => { db.close(); process.exit(0); });
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
+}

@@ -1,6 +1,6 @@
 /* Brewlog service worker — app shell cached, map tiles cached opportunistically. */
 
-const VERSION = 'brewlog-v16';
+const VERSION = 'brewlog-v17';
 const SHELL = `${VERSION}-shell`;
 const TILES = `${VERSION}-tiles`;
 
@@ -97,6 +97,9 @@ self.addEventListener('fetch', (e) => {
   }
 
   if (url.origin !== location.origin) return;
+
+  // the Brewlog server's API and Cloudflare's login: never cache, never intercept
+  if (/^\/(rest|storage|auth|functions)\/v1\/|^\/cdn-cgi\//.test(url.pathname)) return;
 
   // app shell: network-first so updates land, falling back to cache offline
   e.respondWith(

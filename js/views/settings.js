@@ -111,15 +111,10 @@ export async function render(root) {
           </div>
         ` : `
           <div class="hint" style="margin-bottom:13px">
-            Sign in to sync your log across devices. No password — we email you a
-            link that signs you in and keeps you signed in.
+            Sign in to sync your log across devices. No password — Cloudflare emails
+            you a one-time code and brings you back here.
           </div>
-          <div class="field">
-            <label for="s-email">Email</label>
-            <input id="s-email" data-email type="email" inputmode="email"
-                   autocomplete="email" placeholder="you@example.com">
-          </div>
-          <button class="btn-primary btn-block" data-signin>Email me a link</button>
+          <button class="btn-primary btn-block" data-signin>Sign in</button>
           <div class="hint" data-authstatus style="margin-top:10px"></div>
         `}
       </div>
@@ -136,25 +131,11 @@ export async function render(root) {
           <span style="font-size:14px;color:var(--text-muted)" data-sync-msg>${esc(syncState.message)}</span>
         </div>
         <div class="hint" data-sync-when style="margin-bottom:14px"></div>
-        <div class="field">
-          <label for="s-url">Supabase project URL</label>
-          <input id="s-url" data-url placeholder="https://xxxx.supabase.co" value="${esc(cfg?.url || '')}">
-        </div>
-        <div class="field">
-          <label for="s-key">Anon (public) key</label>
-          <input id="s-key" data-key type="password" placeholder="eyJhbGciOi…" value="${esc(cfg?.key || '')}">
-        </div>
         <div class="hint" style="margin-bottom:13px">
-          Stored on this device only. Run <code>schema.sql</code> in the Supabase SQL editor first.
-          Then in Authentication → URL Configuration, add
-          <code>${esc(redirectURL())}</code> to the redirect allow-list so magic links come back here.
+          Your log syncs to the Brewlog server at <code>${esc(location.host)}</code>.
         </div>
-        <div style="display:flex;gap:9px">
-          <button class="btn-primary" style="flex:1" data-save-sb>Save &amp; test</button>
-          <button style="flex:0 0 auto" data-sync-now>Sync now</button>
-        </div>
+        <button class="btn-primary btn-block" data-sync-now>Sync now</button>
         <div class="hint" data-sbstatus style="margin-top:10px"></div>
-        ${cfg ? `<button class="btn-ghost btn-block btn-sm" data-clear-sb style="margin-top:9px">Disconnect</button>` : ''}
       </div>
       </details>
 
@@ -350,70 +331,24 @@ export async function render(root) {
   /* --- account --- */
   const authStatus = view.querySelector('[data-authstatus]');
   view.querySelector('[data-signin]')?.addEventListener('click', async (e) => {
-    if (!sb.isConfigured()) {
-      authStatus.textContent = 'Add your Supabase URL and key below first.';
-      return;
-    }
-    const btn = e.currentTarget;
-    const email = view.querySelector('[data-email]').value;
-    btn.disabled = true;
-    btn.innerHTML = '<span class="spinner"></span>Sending…';
-    try {
-      const sent = await signIn(email);
-      authStatus.textContent =
-        `Link sent to ${sent}. Open it on this device — it expires in about an hour.`;
-    } catch (err) {
-      authStatus.textContent = err.message || 'Could not send the link';
-    } finally {
-      btn.disabled = false;
-      btn.textContent = 'Email me a link';
-    }
+    if (!navigator.onLine) { authStatus.textContent = 'You are offline. Connect to sign in.'; return; }
+    e.currentTarget.disabled = true;
+    e.currentTarget.innerHTML = '<span class="spinner"></span>Opening sign-in…';
+    await signIn();
   });
 
   view.querySelector('[data-signout]')?.addEventListener('click', async () => {
     if (await confirmSheet('Sign out?', 'Your beans and cafes stay on this device. Syncing stops until you sign back in.', 'Sign out')) {
-      await signOut();
-      toast('Signed out');
-      location.reload();
+      await signOut();   // leaves for Cloudflare's sign-out page
     }
   });
 
-  /* --- supabase --- */
+  /* --- sync --- */
   const sbStatus = view.querySelector('[data-sbstatus]');
-  view.querySelector('[data-save-sb]').onclick = async (e) => {
-    const btn = e.currentTarget;
-    const rawURL = view.querySelector('[data-url]').value;
-    sb.setConfig(rawURL, view.querySelector('[data-key]').value);
-    const cleaned = sb.getConfig()?.url || '';
-    // show the correction when a dashboard URL or bare ref was pasted
-    if (cleaned && cleaned !== rawURL.trim().replace(/\/+$/, '')) {
-      view.querySelector('[data-url]').value = cleaned;
-    }
-    btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Testing…';
-    sbStatus.textContent = '';
-    try {
-      await sb.testConnection();
-      sbStatus.textContent = '✓ Connected. Tables found.';
-      toast('Connected');
-      await sync();
-    } catch (err) {
-      // persistent, so it can actually be read
-      sbStatus.textContent = err.message || 'Could not connect';
-    } finally {
-      btn.disabled = false; btn.textContent = 'Save & test';
-    }
-  };
   view.querySelector('[data-sync-now]').onclick = async () => {
     const ok = await sync();
     sbStatus.textContent = ok ? '✓ Synced.' : syncState.message;
   };
-  view.querySelector('[data-clear-sb]')?.addEventListener('click', async () => {
-    if (await confirmSheet('Disconnect Supabase?', 'Your data stays on this device. Sync stops until you reconnect.', 'Disconnect')) {
-      sb.clearConfig();
-      toast('Disconnected');
-      location.reload();
-    }
-  });
 
   /* --- image api --- */
   view.querySelector('[data-save-img]').onclick = () => {

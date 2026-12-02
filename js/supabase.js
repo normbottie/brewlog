@@ -1,7 +1,25 @@
-/* Thin Supabase REST + Storage client (no SDK, no build step).
-   Configured at runtime from Settings; credentials live in localStorage. */
+/* Thin REST + Storage client for the Brewlog server (no SDK, no build step).
+
+   The server lives on the same origin as the app (/rest/v1, /storage/v1, …)
+   and speaks the Supabase-shaped API this file was written for, so the calls
+   are unchanged. Identity rides on Cloudflare Access's cookie. */
 
 import { DEFAULT_SUPABASE } from './config.js';
+import { sessionExpired } from './auth.js';
+
+/* Every API call goes through here. An expired Cloudflare Access session
+   answers with a redirect to its login page; following it cross-origin would
+   just look like a network failure, so catch it and report "signed out". */
+async function fetch(url, init = {}) {
+  const res = await window.fetch(url, { ...init, redirect: 'manual', credentials: 'same-origin' });
+  if (res.type === 'opaqueredirect' || res.status === 401) {
+    sessionExpired();
+    const err = new Error('Your sign-in has expired — sign in again');
+    err.status = 401;
+    throw err;
+  }
+  return res;
+}
 
 const LS_URL = 'brewlog.supabase.url';
 const LS_KEY = 'brewlog.supabase.key';
@@ -9,15 +27,10 @@ const LS_KEY = 'brewlog.supabase.key';
 export const BUCKET = 'bag-images';
 
 export function getConfig() {
-  let url = '', key = '';
-  try {
-    url = (localStorage.getItem(LS_URL) || '').trim().replace(/\/+$/, '');
-    key = (localStorage.getItem(LS_KEY) || '').trim();
-  } catch {}
-  // fall back to the baked-in project so new devices need no setup
-  url = url || DEFAULT_SUPABASE.url;
-  key = key || DEFAULT_SUPABASE.key;
-  return url && key ? { url, key } : null;
+  /* Always the server this page came from. Old per-device Supabase settings
+     are ignored (and cleared) so nothing keeps talking to the dead project. */
+  try { localStorage.removeItem(LS_URL); localStorage.removeItem(LS_KEY); } catch {}
+  return { url: DEFAULT_SUPABASE.url || location.origin, key: DEFAULT_SUPABASE.key };
 }
 
 /** Accepts the real API URL, or a pasted dashboard URL, or just the ref. */
@@ -91,7 +104,7 @@ async function jsonOrThrow(res) {
       );
     }
     if (res.status === 401) {
-      throw httpError('Supabase rejected your sign-in — sign out and back in.', 401, body?.code);
+      throw httpError('Your sign-in has expired — sign in again.', 401, body?.code);
     }
     if (res.status === 403) {
       /* Authenticated fine; the database refused. 42501 is row-level security,
@@ -106,7 +119,7 @@ async function jsonOrThrow(res) {
         403, body?.code
       );
     }
-    throw httpError(detail || `Supabase error ${res.status}`, res.status, body?.code);
+    throw httpError(detail || `Server error ${res.status}`, res.status, body?.code);
   }
   if (res.status === 204) return null;
   const text = await res.text();

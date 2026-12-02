@@ -8,7 +8,7 @@
       model and ask for a real studio render.
 */
 
-import { accessToken } from './auth.js';
+import { isSignedIn } from './auth.js';
 import { getConfig as supabaseConfig } from './supabase.js';
 import { GEMINI_PROXY } from './config.js';
 
@@ -484,16 +484,11 @@ async function geminiFetch(path, init = {}) {
   }
   if (!GEMINI_PROXY) throw new Error('Add an image API key in Settings');
   const cfg = supabaseConfig();
-  const tok = await accessToken();
-  if (!cfg || !tok) throw new Error('Sign in to use AI features');
+  if (!isSignedIn()) throw new Error('Sign in to use AI features');
   return fetch(`${cfg.url}/functions/v1/gemini-proxy?path=${encodeURIComponent(path)}`, {
     ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${tok}`,
-      apikey: cfg.key,
-      ...(init.headers || {}),
-    },
+    redirect: 'manual',
+    headers: { 'Content-Type': 'application/json', ...(init.headers || {}) },
   });
 }
 

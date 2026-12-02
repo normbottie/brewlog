@@ -8,8 +8,8 @@ Bags link to the cafe they came from, every roaster gets a page averaging
 what you've had from them, and any bean can be turned into a share card
 image.
 
-Built as an installable PWA — no build step, no framework, no bundler. Push
-the folder to GitHub Pages and add it to your iPhone home screen.
+Built as an installable PWA — no build step, no framework, no bundler.
+Self-hosted at https://brewlog.norm.network; add it to your iPhone home screen.
 
 ---
 
@@ -25,60 +25,52 @@ python3 -m http.server 8000
 Service workers and the camera need `localhost` or HTTPS — opening
 `index.html` from the filesystem will not work.
 
-## Deploy to GitHub Pages
+## Where it runs
 
-1. Create a repo and push this folder to it.
-2. Settings → Pages → Source: **Deploy from a branch**, branch `main`, folder `/ (root)`.
-3. Open `https://<you>.github.io/<repo>/` on your iPhone in Safari.
-4. Share → **Add to Home Screen**.
+Self-hosted at **https://brewlog.norm.network** on the home server
+(`/opt/apps/brewlog` there): nginx serves this folder, and `server/` is the API.
+The server pulls `main` from GitHub every 5 minutes, so pushing is deploying.
+Changes under `server/` rebuild the API container automatically.
 
-It then runs full screen with its own icon, and works offline.
+The old GitHub Pages copy (normbottie.github.io/brewlog) is frozen at the last
+Supabase version. It is only useful for exporting a backup from a device that
+still has data there.
 
 The repo includes `.nojekyll` so GitHub serves the files as-is.
 
----
-
-## Accounts and sync (Supabase)
+## Accounts and sync
 
 The app is local-first: everything is stored in IndexedDB on the device and
-works with no account and no network. Signing in adds sync across devices and
-off-device backup of the bag photos.
+works with no network. Signing in adds sync across devices and off-device
+copies of the bag photos.
 
-1. Create a project at supabase.com (free tier is plenty).
-2. SQL Editor → paste `schema.sql` → Run. This creates the `beans` and `cafes`
-   tables scoped to each account, the row-level security policies, and the
-   `bag-images` storage bucket.
-3. Settings → API → copy the **Project URL** and the **anon public** key.
-4. Authentication → URL Configuration → add your app's address to **Redirect
-   URLs**, e.g. `https://<you>.github.io/brewlog/`. Magic links will not come
-   back to the app without this.
-5. In the app: Settings → Sync → paste the URL and key → **Save & test**.
-6. Settings → Account → enter your email → **Email me a link** → open the link
-   on that device. You stay signed in afterwards; repeat once per device.
+**Server.** `server/server.mjs` (Node 24, no dependencies, SQLite through
+`node:sqlite`) answers the same small API the app always used — a
+PostgREST-shaped `/rest/v1/{beans,cafes,brews,profiles,settings}`,
+`/storage/v1` for photos, `/auth/v1/user`, and `/functions/v1/gemini-proxy` —
+on the same origin as the app. Data is one SQLite file plus an images folder.
 
-Sync is last-write-wins on `updated_at`, and pushes queue up while offline.
+**Sign-in is Cloudflare Access.** The whole site is behind an Access
+application: Cloudflare emails a one-time code, and every request then carries
+a signed token the server verifies (`server/access.mjs`). Who may use the app
+is the Access policy's list of emails; getting through it is the approval. The
+first account (or `ADMIN_EMAIL`) is the admin. When the Access session runs
+out, API calls come back as a redirect; the app shows **Sign in**, which
+reloads through Cloudflare's login.
 
-**Security model.** Sign-in is a passwordless email link or code. Anyone can
-sign up, but a new account can do nothing until an admin approves it in
-Settings: it cannot write rows, upload photos, see the member list, or use
-the AI features through `gemini-proxy`. Every row carries a `user_id`; you
-can always read and write your own, approved members can read the logs of
-members who opted into sharing, and only admins can change other people's
-rows. The anon/publishable key on its own grants nothing.
+**Rules** (what row-level security used to do): you read your own rows, all
+rows if you are an admin, and the rows of members who share if you are
+approved. You write only your own rows, unless you are an admin. Photos live
+at `<user-id>/<file>.jpg`; you upload only into your own folder, and the app
+reads them through short-lived signed links.
 
-Bag photos live at `bag-images/<user-id>/<bean-id>.jpg` in a **private**
-bucket (images only, 10 MB max). The app keeps the storage path and asks for
-a short-lived signed URL each time it shows one, and it never fetches a photo
-from anywhere other than your own Supabase project. A sign-in link is only
-accepted by the browser that asked for it, so nobody can send you a link that
-signs you into their account. `index.html` sets a Content Security Policy
-that only allows scripts from the site itself.
+Sync is last-write-wins on `updated_at`, which the server stamps from one
+clock. Pushes queue up while offline.
 
-If you used the earlier shared-key schema, re-running `schema.sql` drops those
-policies and adopts your existing rows into your account — sign in through the
-app once first so the account exists.
-
----
+**Moving data in.** Export a backup on the old device (Settings → Export
+backup), then on the server:
+`docker compose exec brewlog-api node import.mjs --email you@example.com /data/import/<file>.json`.
+It keeps the account's original id, so photo paths and ownership carry over.
 
 ## Bag photos
 
@@ -131,15 +123,15 @@ is a poor fit for a public static site.
 index.html          app shell
 manifest.json       PWA manifest
 sw.js               service worker (app shell + map tile cache)
-schema.sql          Supabase tables, policies, storage bucket
+server/             the API: server.mjs, access.mjs, import.mjs, Dockerfile
 css/styles.css      the whole theme
 js/
   app.js            hash router + tab bar
   store.js          domain model, local-first store, sync engine
   idb.js            IndexedDB wrapper
-  supabase.js       REST + Storage client
+  supabase.js       REST + Storage client for the server (Supabase-shaped API)
   imaging.js        framing, API renders, label transcription
-  auth.js           Supabase magic-link auth
+  auth.js           identity from Cloudflare Access
   places.js         nearby cafes via OpenStreetMap Overpass
   radar.js          tasting radar SVG
   card.js           the share card, drawn on a canvas
@@ -151,6 +143,12 @@ test/               Playwright checks (views, edit flow, auth, imaging)
 ```
 
 ## Tests
+
+`test/selfhost.mjs` runs against a real stack (API + nginx) with
+`BREWLOG_DEV_IDENTITY=1` on the API, so it can pose as different members with
+an `X-Dev-Email` header. Never set that variable in production. The older
+tests below fake Supabase at the network layer and predate the move; some
+assume the old sign-in screen.
 
 ```bash
 python3 -m http.server 8899 &
