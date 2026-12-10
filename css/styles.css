@@ -1011,7 +1011,14 @@ input[type=range]::-moz-range-thumb {
   background: #14100D;
   z-index: 0;
 }
-.leaflet-container { background: #14100D !important; font: inherit !important; }
+/* Google pins its credit line ("Map data ©Google · Terms") flush to the
+   bottom-right corner, where the map's rounded corner clipped "Terms". Nudge
+   that row in past the curve; it stays fully visible, as Google requires.
+   (Google's row: an absolutely positioned inline-flex div of .gm-style-cc.) */
+#map .gm-style div[style*="inline-flex"]:has(> .gm-style-cc) {
+  right: 12px !important;
+  bottom: 2px !important;
+}
 .map-unavailable {
   height: 100%; display: flex; align-items: center; justify-content: center;
   padding: 20px; text-align: center; color: var(--text-faint); font-size: 14px;
