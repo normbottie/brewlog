@@ -359,14 +359,19 @@ export async function render(root) {
   /* ---- map ---- */
   await whenLeaflet();
   const pinned = cafes.filter(c => Number.isFinite(c.lat) && Number.isFinite(c.lng));
+  /* On a touch screen, one finger scrolls the page and two move the map
+     (pinch-zoom pans as well as zooms), so the map can't trap a scroll. */
+  const touchFirst = window.matchMedia?.('(pointer: coarse)').matches;
   const map = L.map('map', {
     zoomControl: true,
     attributionControl: true,
     doubleClickZoom: true,   // stated, since a click handler shares the gesture
     tap: true,
+    dragging: !touchFirst,
   })
     .setView(pinned.length ? [pinned[0].lat, pinned[0].lng] : [40.7128, -74.006], pinned.length ? 13 : 11);
   mapRef = map;
+  if (touchFirst) twoFingerHint(map);
   /* A seam for the tests: clustering is a function of zoom, and driving
      that through the zoom control one click at a time makes for a test
      that checks the control more than the clustering. Reading only. */
@@ -486,6 +491,30 @@ export async function render(root) {
       if (mapRef) { mapRef.remove(); mapRef = null; }
     },
   };
+}
+
+/* "Use two fingers" note, shown when a one-finger swipe on the map scrolls
+   the page instead, so it doesn't feel broken. Taps never show it. */
+function twoFingerHint(map) {
+  const box = map.getContainer();
+  const note = document.createElement('div');
+  note.className = 'map-two-finger';
+  note.textContent = 'Use two fingers to move the map';
+  box.appendChild(note);
+  let start = null, timer = null;
+  box.addEventListener('touchstart', (e) => {
+    start = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+    if (e.touches.length > 1) note.classList.remove('on');
+  }, { passive: true });
+  box.addEventListener('touchmove', (e) => {
+    if (!start || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    if (Math.hypot(t.clientX - start.x, t.clientY - start.y) < 12) return; // a tap, not a swipe
+    start = null;
+    note.classList.add('on');
+    clearTimeout(timer);
+    timer = setTimeout(() => note.classList.remove('on'), 1400);
+  }, { passive: true });
 }
 
 function whenLeaflet() {
