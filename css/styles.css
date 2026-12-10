@@ -1254,6 +1254,21 @@ a.cafe-row:active { transform: scale(.988); }
   -webkit-overflow-scrolling: touch;
 }
 @keyframes sheetUp { from { transform: translateY(100%) } to { transform: none } }
+/* Safari with its toolbar minimised draws the page to the bottom edge of the
+   screen, but fixed elements still end where the toolbar would be, which left
+   a dark band under the sheet. Continue the sheet's colour below the fixed
+   area so the sheet looks like it runs to the edge. */
+.sheet-backdrop::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(100%, 720px);
+  height: 40vh;
+  background: rgb(24, 19, 15);
+  pointer-events: none;
+}
 .sheet .grabber {
   /* the hit area around the bar is bigger still, thumb-sized */
   width: 160px; height: 34px; margin: -10px auto 2px;
