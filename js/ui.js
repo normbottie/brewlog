@@ -110,6 +110,24 @@ export function toast(msg, ms = 2400) {
 }
 
 /** Bottom sheet. `render(close)` returns markup or a node. */
+/* While a sheet is open the page behind it mustn't scroll. iOS ignores
+   overflow:hidden on body, so pin the body in place at its current offset and
+   put the scroll position back when the last sheet closes. */
+let lockedY = null;
+let openSheets = 0;
+function lockPage() {
+  if (lockedY !== null) return;
+  lockedY = window.scrollY;
+  Object.assign(document.body.style, { position: 'fixed', top: `-${lockedY}px`, left: '0', right: '0', width: '100%' });
+}
+function unlockPage() {
+  if (lockedY === null) return;
+  const y = lockedY;
+  lockedY = null;
+  Object.assign(document.body.style, { position: '', top: '', left: '', right: '', width: '' });
+  window.scrollTo(0, y);
+}
+
 export function sheet(title, render) {
   const backdrop = h(`<div class="sheet-backdrop"><div class="sheet">
     <div class="grabber" role="button" tabindex="0" aria-label="Close"></div>
@@ -123,13 +141,15 @@ export function sheet(title, render) {
   const close = () => {
     if (closed) return;
     closed = true;
+    // unpin right away (not after the fade), so a sheet that closes and then
+    // navigates doesn't have the old scroll position applied to the new page
+    if (--openSheets === 0) { document.body.classList.remove('sheet-open'); unlockPage(); }
     backdrop.style.transition = 'opacity .2s';
     backdrop.style.opacity = '0';
     sheetEl.style.transition = 'transform .2s';
     sheetEl.style.transform = `translateY(${Math.max(sheetEl.offsetHeight * 0.4, 80)}px)`;
     setTimeout(() => {
       backdrop.remove();
-      if (!document.querySelector('.sheet-backdrop')) document.body.classList.remove('sheet-open');
     }, 200);
   };
 
@@ -173,6 +193,8 @@ export function sheet(title, render) {
   backdrop.querySelector('[data-close]').addEventListener('click', close);
   const onKey = (e) => { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onKey); } };
   document.addEventListener('keydown', onKey);
+  lockPage();
+  openSheets++;
   document.body.appendChild(backdrop);
   document.body.classList.add('sheet-open');
   return { el: backdrop, close };

@@ -1263,6 +1263,11 @@ a.cafe-row:active { transform: scale(.988); }
   background: rgba(255,240,220,.24);
 }
 .sheet-head { touch-action: none; flex: 0 0 auto; }
+/* Touches on the dimmed backdrop do nothing (tap still closes); the sheet's
+   own list scrolls vertically and stops at its ends instead of passing the
+   scroll on to the page. */
+.sheet-backdrop { touch-action: none; overscroll-behavior: contain; }
+.sheet-body { touch-action: pan-y; }
 .sheet .grabber { flex: 0 0 auto; }
 .sheet-body {
   flex: 1 1 auto; min-height: 0;
