@@ -1253,15 +1253,16 @@ a.cafe-row:active { transform: scale(.988); }
 }
 @keyframes sheetUp { from { transform: translateY(100%) } to { transform: none } }
 .sheet .grabber {
-  /* the visible bar is small; the hit area around it is thumb-sized */
-  width: 120px; height: 26px; margin: -8px auto 4px;
+  /* the hit area around the bar is bigger still, thumb-sized */
+  width: 160px; height: 34px; margin: -10px auto 2px;
   display: flex; align-items: center; justify-content: center;
   cursor: grab; touch-action: none;
 }
 .sheet .grabber::before {
-  content: ''; width: 38px; height: 4.5px; border-radius: 3px;
-  background: rgba(255,240,220,.24);
+  content: ''; width: 64px; height: 7px; border-radius: 4px;
+  background: rgba(255,240,220,.32);
 }
+.sheet .grabber:active::before { background: rgba(255,240,220,.5); }
 .sheet-head { touch-action: none; flex: 0 0 auto; }
 /* Touches on the dimmed backdrop do nothing (tap still closes); the sheet's
    own list scrolls vertically and stops at its ends instead of passing the
