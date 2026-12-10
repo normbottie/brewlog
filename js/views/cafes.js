@@ -2,7 +2,7 @@
 
 import { listCafes, saveCafe, blankCafe, membersById, sharingMembers, isForeign, isWishlist } from '../store.js';
 import { h, esc, icon, stars, empty, sheet, toast, bindStars, ownerBadge, memberColor } from '../ui.js';
-import { nearbyCafes, searchPlacesByName, locate, formatDistance, distanceMeters } from '../places.js';
+import { nearbyCafes, searchPlacesByName, locate, formatDistance, distanceMeters, addressAt } from '../places.js';
 import { clusterLayer } from '../cluster.js';
 import { matches } from '../search.js';
 import { STADIA_API_KEY } from '../config.js';
@@ -605,6 +605,26 @@ export function addCafeSheet(seed, cafes, onDone) {
     });
 
     const geoHint = node.querySelector('[data-geo]');
+
+    /* A dropped pin comes with coordinates but no address: look up the
+       nearest one and fill it in, unless something's been typed meanwhile. */
+    const addrEl = node.querySelector('[data-a]');
+    if (Number.isFinite(cafe.lat) && Number.isFinite(cafe.lng) && !cafe.address) {
+      const pinText = `Pin set: ${cafe.lat.toFixed(4)}, ${cafe.lng.toFixed(4)}`;
+      geoHint.innerHTML = `${pinText} · <span class="busy"><span class="spinner"></span>finding the address…</span>`;
+      addressAt({ lat: cafe.lat, lng: cafe.lng })
+        .then((addr) => {
+          if (!node.isConnected) return;
+          if (addr && !addrEl.value.trim()) {
+            addrEl.value = addr;
+            geoHint.textContent = `${pinText} · address is approximate, edit it if needed`;
+          } else {
+            geoHint.textContent = pinText;
+          }
+        })
+        .catch(() => { if (node.isConnected) geoHint.textContent = pinText; });
+    }
+
     node.querySelector('[data-find]').onclick = async (e) => {
       const q = node.querySelector('[data-a]').value.trim();
       if (!q) { toast('Type an address first'); return; }

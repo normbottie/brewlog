@@ -269,6 +269,23 @@ const PLACE_RANK = (p) => {
   return 3;
 };
 
+/**
+ * Approximate street address for a point (a dropped pin), from Nominatim's
+ * reverse lookup: "123 Main St, Cary, North Carolina", or just the street and
+ * town when there's no house number nearby. Resolves to '' if nothing's found.
+ */
+export async function addressAt({ lat, lng }) {
+  const params = new URLSearchParams({
+    format: 'jsonv2', lat: String(lat), lon: String(lng), zoom: '18', addressdetails: '1',
+  });
+  const res = await fetch(`https://nominatim.openstreetmap.org/reverse?${params}`,
+    { signal: AbortSignal.timeout(8000) });
+  if (!res.ok) throw new Error(`Address lookup failed (${res.status})`);
+  const d = await res.json();
+  if (!d || d.error) return '';
+  return nominatimAddress(d.address, d.display_name || '');
+}
+
 function nominatimAddress(a = {}, fallback = '') {
   const line = [
     [a.house_number, a.road].filter(Boolean).join(' '),
