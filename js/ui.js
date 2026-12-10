@@ -112,17 +112,59 @@ export function toast(msg, ms = 2400) {
 /** Bottom sheet. `render(close)` returns markup or a node. */
 export function sheet(title, render) {
   const backdrop = h(`<div class="sheet-backdrop"><div class="sheet">
-    <div class="grabber"></div>
+    <div class="grabber" role="button" tabindex="0" aria-label="Close"></div>
     <div class="sheet-head">
       ${title ? `<h3>${esc(title)}</h3>` : '<span></span>'}
       <button class="icon-btn sheet-close" data-close aria-label="Close">&times;</button>
     </div>
     <div class="sheet-body"></div></div></div>`);
+  const sheetEl = backdrop.querySelector('.sheet');
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
     backdrop.style.transition = 'opacity .2s';
     backdrop.style.opacity = '0';
-    setTimeout(() => backdrop.remove(), 200);
+    sheetEl.style.transition = 'transform .2s';
+    sheetEl.style.transform = `translateY(${Math.max(sheetEl.offsetHeight * 0.4, 80)}px)`;
+    setTimeout(() => {
+      backdrop.remove();
+      if (!document.querySelector('.sheet-backdrop')) document.body.classList.remove('sheet-open');
+    }, 200);
   };
+
+  /* Drag the handle (or the title row) down to dismiss; tap the handle to close.
+     Pointer events cover touch and mouse alike. */
+  const grab = backdrop.querySelector('.grabber');
+  const dragZones = [grab, backdrop.querySelector('.sheet-head')];
+  let startY = null, startT = 0, dy = 0;
+  const onDown = (e) => {
+    if (e.target.closest('button:not(.grabber), a, input, select, textarea')) return;
+    startY = e.clientY; startT = performance.now(); dy = 0;
+    sheetEl.style.transition = 'none';
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+  const onMove = (e) => {
+    if (startY === null) return;
+    dy = Math.max(0, e.clientY - startY);
+    sheetEl.style.transform = dy ? `translateY(${dy}px)` : '';
+  };
+  const onUp = (e) => {
+    if (startY === null) return;
+    const fast = dy / Math.max(1, performance.now() - startT) > 0.6;   // px per ms: a flick
+    const tappedHandle = dy < 6 && e.currentTarget === grab;
+    startY = null;
+    if (tappedHandle || dy > 90 || (fast && dy > 30)) { close(); return; }
+    sheetEl.style.transition = 'transform .22s var(--ease)';
+    sheetEl.style.transform = '';
+  };
+  for (const z of dragZones) {
+    z.addEventListener('pointerdown', onDown);
+    z.addEventListener('pointermove', onMove);
+    z.addEventListener('pointerup', onUp);
+    z.addEventListener('pointercancel', onUp);
+  }
+  grab.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); close(); } });
   const body = backdrop.querySelector('.sheet-body');
   const content = render(close);
   if (typeof content === 'string') body.innerHTML = content;
@@ -132,6 +174,7 @@ export function sheet(title, render) {
   const onKey = (e) => { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onKey); } };
   document.addEventListener('keydown', onKey);
   document.body.appendChild(backdrop);
+  document.body.classList.add('sheet-open');
   return { el: backdrop, close };
 }
 
