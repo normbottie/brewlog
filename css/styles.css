@@ -364,8 +364,12 @@ select {
    so cards and rows shrank under your finger as you scrolled. Hold the press
    effect back a beat: a scroll cancels :active before it shows, a tap doesn't. */
 @media (hover: none) {
-  .bean-card:active, .cafe-row:active, a.cafe-row:active { transition-delay: .09s; }
+  .bean-card:active, .cafe-row:active, a.cafe-row:active,
+  button:active, .btn:active { transition-delay: .09s; }
 }
+/* The big bag photo is a button (tap for the full photo), but a photo that
+   size visibly shrinking under a scrolling thumb looks broken: no press scale. */
+button.portrait:active { transform: none; }
 .bean-card .shot {
   aspect-ratio: 4 / 5;
   width: 100%;
