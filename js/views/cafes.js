@@ -34,7 +34,7 @@ export async function render(root) {
         <div class="sub">${(() => {
           const w = cafes.filter(isWishlist).length;
           const v = cafes.length - w;
-          return [v ? `${v} visited` : '', w ? `${w} to try` : ''].filter(Boolean).join(' · ') || 'Nothing yet';
+          return [v ? `${v} visited` : '', w ? `${w} want to go` : ''].filter(Boolean).join(' · ') || 'Nothing yet';
         })()}</div>
       </div>
       <div class="spacer"></div>
@@ -123,10 +123,11 @@ export async function render(root) {
     const want = sorted(rows.filter(isWishlist));
     const been = sorted(rows.filter(c => !isWishlist(c)));
     listEl.innerHTML =
-      (want.length ? `<h2 class="section">Want to visit · ${want.length}</h2>${cards(want)}` : '') +
-      (been.length
-        ? `${want.length ? `<h2 class="section">Visited · ${been.length}</h2>` : ''}${cards(been)}`
-        : '');
+      `<h2 class="section">Want to go · ${want.length}</h2>` +
+      (want.length ? cards(want)
+        : `<div class="hint" style="margin:-4px 0 14px">Nothing here yet. Search the map and tap
+           <strong>Want to go</strong> on a café, or switch on Want to go when adding one.</div>`) +
+      (been.length ? `<h2 class="section">Visited · ${been.length}</h2>${cards(been)}` : '');
   }
 
   function cards(rows) {
@@ -541,7 +542,7 @@ function showNearbySheet(found, cafes, onDone, opts = {}) {
 
     node.querySelector('[data-rows]').innerHTML = found.map((c, i) => {
       const mine = already(c);
-      return `<button class="glass cafe-row" data-i="${i}">
+      return `<div class="glass cafe-row" role="button" tabindex="0" data-i="${i}">
         <div class="avatar">${esc(c.name.trim().charAt(0).toUpperCase())}</div>
         <div class="body">
           <div class="nm">${esc(c.name)}</div>
@@ -550,22 +551,44 @@ function showNearbySheet(found, cafes, onDone, opts = {}) {
         </div>
         <div style="flex:0 0 auto;text-align:right">
           ${Number.isFinite(c.distance) ? `<div class="chip chip-muted">${esc(formatDistance(c.distance))}</div>` : ''}
-          ${mine ? '<div class="hint" style="margin-top:5px">rated</div>' : ''}
+          ${mine ? `<div class="hint" style="margin-top:5px">${isWishlist(mine) ? 'want to go' : 'rated'}</div>`
+            : `<button class="btn-sm want-btn" data-want="${i}">${icon('plus')} Want to go</button>`}
         </div>
-      </button>`;
+      </div>`;
     }).join('');
 
-    node.addEventListener('click', (e) => {
+    const seedOf = (c) => ({
+      name: c.name, address: c.address, lat: c.lat, lng: c.lng,
+      ...(c.source === 'google' && c.place_id ? { place_id: c.place_id } : {}),
+    });
+
+    node.addEventListener('click', async (e) => {
+      /* One tap saves it to Want to go, without the add sheet. */
+      const wantBtn = e.target.closest('[data-want]');
+      if (wantBtn) {
+        e.stopPropagation();
+        const c = found[Number(wantBtn.dataset.want)];
+        if (already(c)) return;
+        wantBtn.disabled = true;
+        const cafe = { ...blankCafe(), ...seedOf(c), rating: 0, visited_on: '' };
+        if (cafe.place_id) { cafe.geo_at = new Date().toISOString(); cafe.google_address = cafe.address || ''; }
+        await saveCafe(cafe);
+        cafes.unshift(cafe);
+        wantBtn.outerHTML = '<div class="hint" style="margin-top:5px">want to go</div>';
+        toast(`${c.name} added to Want to go`);
+        onDone && onDone();
+        return;
+      }
       const btn = e.target.closest('[data-i]');
       if (!btn) return;
       const c = found[Number(btn.dataset.i)];
       const mine = already(c);
       close();
       if (mine) { location.hash = `#/cafe/${mine.id}`; return; }
-      addCafeSheet({
-        name: c.name, address: c.address, lat: c.lat, lng: c.lng,
-        ...(c.source === 'google' && c.place_id ? { place_id: c.place_id } : {}),
-      }, cafes, onDone);
+      addCafeSheet(seedOf(c), cafes, onDone);
+    });
+    node.addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-i]')) { e.preventDefault(); e.target.click(); }
     });
 
     return node;
@@ -597,7 +620,7 @@ export function addCafeSheet(seed, cafes, onDone) {
       </div>
       <label class="share-row" style="margin-bottom:4px">
         <div style="flex:1;min-width:0">
-          <div style="font-weight:600;font-size:15px">Want to visit</div>
+          <div style="font-weight:600;font-size:15px">Want to go</div>
           <div class="hint" style="margin:2px 0 0">
             Somewhere to try. It moves to your visited list once you rate it.
           </div>
@@ -696,7 +719,7 @@ export function addCafeSheet(seed, cafes, onDone) {
       await saveCafe(cafe);
       cafes.unshift(cafe);
       close();
-      toast(wantEl.checked ? 'Added to want to visit' : 'Café saved');
+      toast(wantEl.checked ? 'Added to Want to go' : 'Café saved');
       onDone && onDone();
       if (location.hash.startsWith('#/cafes')) {
         document.dispatchEvent(new CustomEvent('brewlog:data'));

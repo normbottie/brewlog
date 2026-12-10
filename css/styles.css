@@ -57,6 +57,11 @@ html, body {
    scrolled. On the root there is no box to run out of. */
 html { background: var(--espresso); }
 
+/* App-style page: no whole-page pinch zoom. Otherwise a pinch with one finger
+   on the map and one beside it zooms the page and the map at once. The map
+   still pinch-zooms itself (Google handles those touches). */
+html { touch-action: pan-x pan-y; }
+
 body {
   background: transparent;
   color: var(--text);
@@ -1075,6 +1080,8 @@ input[type=range]::-moz-range-thumb {
   text-align: left;
   width: 100%;
 }
+.want-btn { margin-top: 6px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+.want-btn svg { width: 14px; height: 14px; }
 .cafe-row .avatar {
   width: 46px; height: 46px;
   flex: 0 0 auto;

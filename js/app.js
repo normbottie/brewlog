@@ -274,6 +274,11 @@ if ('serviceWorker' in navigator) {
     y0 = (window.scrollY <= 0 && !excluded) ? e.touches[0].clientY : -1;
   }, { passive: true });
 
+  // Safari ignores touch-action for its own page zoom gesture; stop that too.
+  for (const ev of ['gesturestart', 'gesturechange']) {
+    document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+  }
+
   document.addEventListener('touchmove', (e) => {
     if (y0 < 0) return;
     dist = e.touches[0].clientY - y0;
