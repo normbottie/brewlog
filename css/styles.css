@@ -138,7 +138,11 @@ body {
   flex-direction: column;
   max-width: 720px;
   margin: 0 auto;
-  padding: calc(var(--safe-top) + 8px) 0 calc(var(--safe-bottom) + 96px);
+  /* Top: a fixed gap in a browser tab. Safari (viewport-fit=cover) changes
+     safe-area-inset-top while its toolbar collapses and expands, so padding by
+     it made the whole page jitter a few px on every scroll. The installed app
+     needs the inset (content runs under the status bar): see display-mode below. */
+  padding: 8px 0 calc(var(--safe-bottom) + 96px);
 }
 
 .view { padding: 0 18px; animation: viewIn .34s var(--ease); }
@@ -1312,7 +1316,7 @@ a.cafe-row:active { transform: scale(.988); }
      Beans list) the bar floated above a strip of page background, while
      scrollable pages looked right. Forcing every page a hair taller than
      the large viewport keeps the full-height viewport engaged. */
-  #app { min-height: calc(100lvh + 2px); }
+  #app { min-height: calc(100lvh + 2px); padding-top: calc(var(--safe-top) + 8px); }
 
   #tabbar {
     bottom: 0;
