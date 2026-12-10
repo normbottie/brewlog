@@ -1,6 +1,6 @@
 /* Brewlog service worker — app shell cached. Google map tiles are never cached (Google's terms). */
 
-const VERSION = 'brewlog-v18';
+const VERSION = 'brewlog-v19';
 const SHELL = `${VERSION}-shell`;
 
 const SHELL_FILES = [
@@ -43,7 +43,8 @@ const SHELL_FILES = [
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(SHELL)
-      .then(c => c.addAll(SHELL_FILES))
+      // cache: 'reload' so the install doesn't copy stale files from the HTTP cache
+      .then(c => c.addAll(SHELL_FILES.map(u => new Request(u, { cache: 'reload' }))))
       .then(() => self.skipWaiting())
       .catch(() => self.skipWaiting())
   );
@@ -74,8 +75,12 @@ self.addEventListener('fetch', (e) => {
   if (/^\/(rest|storage|auth|functions)\/v1\/|^\/cdn-cgi\//.test(url.pathname)) return;
 
   // app shell: network-first so updates land, falling back to cache offline
+  /* Straight to the server, past the browser's HTTP cache: iOS Safari kept
+     serving a stale styles.css from it without revalidating. (Navigations
+     can't take a RequestInit, and the server sends no-store for pages anyway.) */
+  const fresh = request.mode === 'navigate' ? fetch(request) : fetch(request, { cache: 'no-store' });
   e.respondWith(
-    fetch(request)
+    fresh
       .then((res) => {
         if (res.ok) {
           const copy = res.clone();
