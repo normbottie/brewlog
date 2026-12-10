@@ -262,13 +262,13 @@ export async function render(root) {
     const radius = area.radius;
     btn.disabled = true;
     btn.innerHTML = `<span class="spinner"></span> Searching…`;
-    nearStatus.innerHTML = `<span class="busy"><span class="spinner"></span>Searching OpenStreetMap…</span>`;
+    nearStatus.innerHTML = `<span class="busy"><span class="spinner"></span>Searching for cafés…</span>`;
     try {
       const results = await nearbyCafes(point, radius);
       if (!results.length) {
         nearStatus.innerHTML =
-          `No cafés are mapped inside that circle. That is OpenStreetMap's coverage, not ` +
-          `an error — widen the circle and search again, or tap the map to add one yourself.`;
+          `No cafés found inside that circle — widen it and search again, ` +
+          `or tap the map to add one yourself.`;
         return;
       }
       nearStatus.textContent =
@@ -291,7 +291,7 @@ export async function render(root) {
     const original = btn.innerHTML;
     btn.disabled = true;
     btn.innerHTML = `<span class="spinner"></span> Looking up “${esc(q)}”…`;
-    nearStatus.innerHTML = `<span class="busy"><span class="spinner"></span>Searching OpenStreetMap…</span>`;
+    nearStatus.innerHTML = `<span class="busy"><span class="spinner"></span>Looking it up…</span>`;
     try {
       const near = mapRef ? (({ lat, lng }) => ({ lat, lng }))(mapRef.getCenter()) : null;
       const found = await searchPlacesByName(q, near);
@@ -308,7 +308,7 @@ export async function render(root) {
       }
       showNearbySheet(found, cafes, paint, {
         title: `Matches for “${q}”`,
-        hint: 'From OpenStreetMap. Tap one to rate it — it gets added to your cafés.',
+        hint: 'Tap one to rate it — it gets added to your cafés.',
       });
     } catch (err) {
       nearStatus.textContent = err.message || 'Could not search for places';
@@ -526,12 +526,12 @@ function whenLeaflet() {
 
 /* ------------------------------------------------------------------ */
 
-/** OpenStreetMap results, with the ones you've already rated marked. */
+/** Place search results, with the ones you've already rated marked. */
 function showNearbySheet(found, cafes, onDone, opts = {}) {
   if (!found.length) return;
   const title = opts.title || `${found.length} café${found.length === 1 ? '' : 's'} nearby`;
   const hint = opts.hint ||
-    'From OpenStreetMap. Tap one to rate it. Missing somewhere? Close this and tap the map.';
+    'Tap one to rate it. Missing somewhere? Close this and tap the map.';
 
   sheet(title, (close) => {
     const already = (c) =>
@@ -541,6 +541,8 @@ function showNearbySheet(found, cafes, onDone, opts = {}) {
     const node = h(`<div>
       <div class="hint" style="margin:-6px 0 14px">${esc(hint)}</div>
       <div data-rows></div>
+      ${found.some(c => c.source === 'google')
+        ? '<div class="hint" style="margin-top:12px;text-align:center">Results from Google</div>' : ''}
     </div>`);
 
     node.querySelector('[data-rows]').innerHTML = found.map((c, i) => {

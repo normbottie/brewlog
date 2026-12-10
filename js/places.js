@@ -95,11 +95,61 @@ function addressOf(tags = {}) {
   return parts.join(', ');
 }
 
+/* Google Places, through Brewlog's server (it holds the key and a daily cap).
+   Resolves to null when Google isn't available for any reason (not set up,
+   over the cap, offline), so the caller falls back to OpenStreetMap. */
+async function googlePlaces(body) {
+  if (typeof location === 'undefined') return null;
+  try {
+    const res = await fetch(new URL('./functions/v1/places', location.href), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      redirect: 'manual',
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    return Array.isArray(json?.places) ? json.places : null;
+  } catch {
+    return null;
+  }
+}
+
+const googleTags = (types = []) =>
+  types.includes('coffee_shop') ? { shop: 'coffee' }
+  : types.includes('cafe') ? { amenity: 'cafe' }
+  : types.includes('bakery') ? { shop: 'bakery' }
+  : types.includes('restaurant') ? { amenity: 'restaurant' }
+  : { google: types[0] || 'place' };
+
 /**
- * Cafes near a point.
+ * Cafes near a point: Google first, OpenStreetMap if Google isn't available.
  * @returns {Promise<Array<{osm_id, name, address, lat, lng, distance, tags}>>}
  */
 export async function nearbyCafes({ lat, lng }, radius = 1500) {
+  const g = await googlePlaces({ mode: 'nearby', lat, lng, radius });
+  if (g) {
+    return g
+      .filter(p => !isChain({ name: p.name }))
+      .map(p => ({
+        osm_id: `google/${p.id}`,
+        source: 'google',
+        name: p.name,
+        address: p.address,
+        lat: p.lat,
+        lng: p.lng,
+        distance: distanceMeters({ lat, lng }, p),
+        tags: googleTags(p.types),
+      }))
+      .filter(p => p.distance <= radius)
+      .sort((a, b) => a.distance - b.distance);
+  }
+  return osmNearbyCafes({ lat, lng }, radius);
+}
+
+/** Cafes near a point, from OpenStreetMap (Overpass, then Nominatim). */
+async function osmNearbyCafes({ lat, lng }, radius) {
   // Deliberately broad: some cafes are tagged as bakeries, restaurants or
   // plain shops that happen to sell coffee.
   const a = `(around:${radius},${lat},${lng})`;
@@ -326,6 +376,20 @@ export async function searchPlacesByName(q, near = null, limit = 12) {
   const query = (q || '').trim();
   if (!query) return [];
   const anchored = near && Number.isFinite(near.lat) && Number.isFinite(near.lng);
+
+  // Google first: it knows far more small businesses. Its order is relevance.
+  const g = await googlePlaces({ mode: 'text', q: query, ...(anchored ? { lat: near.lat, lng: near.lng } : {}) });
+  if (g && g.length) {
+    return g.slice(0, limit).map(p => ({
+      source: 'google',
+      name: p.name,
+      address: p.address,
+      lat: p.lat,
+      lng: p.lng,
+      distance: anchored ? distanceMeters(near, p) : null,
+      tags: googleTags(p.types),
+    }));
+  }
 
   const ask = async (box) => {
     const params = new URLSearchParams({

@@ -24,6 +24,9 @@ const DATA_DIR = process.env.DATA_DIR || '/data';
 const IMG_DIR = path.join(DATA_DIR, 'images');
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
 const GEMINI_KEY = process.env.GEMINI_API_KEY || '';
+const PLACES_KEY = process.env.GOOGLE_PLACES_API_KEY || '';
+// Google bills per request: a hard daily ceiling on what this server will send.
+const PLACES_DAILY_CAP = Number(process.env.GOOGLE_PLACES_DAILY_CAP || 300);
 const BUCKET = 'bag-images';
 const ROW_TABLES = new Set(['beans', 'cafes', 'brews']);
 const MAX_JSON = 5 * 1024 * 1024;
@@ -428,6 +431,101 @@ async function handleGemini(req, res, me, params) {
   return send(res, up.status, out, { 'Content-Type': up.headers.get('content-type') || 'application/json' });
 }
 
+/* ------------------------------------------------------- google places -- */
+
+/* Cafe search through Google Places (New), so the key stays on this server.
+   POST { mode: 'nearby', lat, lng, radius }  -> coffee places inside the circle
+   POST { mode: 'text', q, lat?, lng? }       -> places matching a name, near a point
+   Both answer { places: [{ id, name, address, lat, lng, types }] }. */
+const placesUse = { day: '', count: 0 };
+const PLACES_FIELDS = [
+  'places.id', 'places.displayName', 'places.shortFormattedAddress', 'places.formattedAddress',
+  'places.location', 'places.types', 'places.businessStatus', 'nextPageToken',
+].join(',');
+const COFFEEISH = /cafe|coffee|tea_house|bakery|juice|dessert/;
+
+async function placesCall(body) {
+  const day = new Date().toISOString().slice(0, 10);
+  if (placesUse.day !== day) { placesUse.day = day; placesUse.count = 0; }
+  if (placesUse.count >= PLACES_DAILY_CAP) throw new HttpError(429, 'Daily Google search limit reached', 'places_cap');
+  placesUse.count++;
+  const up = await fetch('https://places.googleapis.com/v1/places:searchText', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': PLACES_KEY, 'X-Goog-FieldMask': PLACES_FIELDS },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const json = await up.json().catch(() => ({}));
+  if (!up.ok) {
+    console.error('[places] google', up.status, json?.error?.status || '', String(json?.error?.message || '').slice(0, 200));
+    throw new HttpError(502, 'Google place search failed', 'places_upstream');
+  }
+  return json;
+}
+
+const placeOut = (p) => ({
+  id: p.id,
+  name: p.displayName?.text || '',
+  address: p.shortFormattedAddress || p.formattedAddress || '',
+  lat: p.location?.latitude,
+  lng: p.location?.longitude,
+  types: p.types || [],
+});
+const usable = (p) => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lng);
+const num = (v, lo, hi) => { const n = Number(v); return Number.isFinite(n) && n >= lo && n <= hi ? n : null; };
+
+async function handlePlaces(req, res, me) {
+  if (!me.approved) throw new HttpError(403, 'Your account is waiting for approval');
+  if (req.method !== 'POST') throw new HttpError(405, 'Use POST');
+  if (!PLACES_KEY) return send(res, 503, { code: 'places_off', message: 'Google place search is not set up on the server' });
+  const b = (await readJSON(req)) || {};
+  const lat = num(b.lat, -90, 90), lng = num(b.lng, -180, 180);
+
+  if (b.mode === 'nearby') {
+    const radius = num(b.radius, 50, 50_000);
+    if (lat === null || lng === null || radius === null) throw new HttpError(400, 'Need lat, lng and radius');
+    // Text Search pages (up to 3 x 20) inside the circle's bounding box, then trimmed to the circle.
+    const dLat = radius / 111_320, dLng = dLat / Math.max(0.2, Math.cos(lat * Math.PI / 180));
+    const base = {
+      textQuery: 'coffee',
+      pageSize: 20,
+      locationRestriction: { rectangle: {
+        low: { latitude: lat - dLat, longitude: lng - dLng },
+        high: { latitude: lat + dLat, longitude: lng + dLng },
+      } },
+    };
+    const seen = new Map();
+    let token = '';
+    for (let page = 0; page < 3; page++) {
+      const j = await placesCall(token ? { ...base, pageToken: token } : base);
+      for (const p of j.places || []) {
+        if (p.businessStatus === 'CLOSED_PERMANENTLY') continue;
+        const o = placeOut(p);
+        if (usable(o) && o.types.some(t => COFFEEISH.test(t))) seen.set(o.id, o);
+      }
+      token = j.nextPageToken || '';
+      if (!token) break;
+    }
+    return send(res, 200, { places: [...seen.values()] });
+  }
+
+  if (b.mode === 'text') {
+    const q = String(b.q || '').trim().slice(0, 120);
+    if (!q) throw new HttpError(400, 'Need q');
+    const body = { textQuery: q, pageSize: 12 };
+    if (lat !== null && lng !== null) {
+      body.locationBias = { circle: { center: { latitude: lat, longitude: lng }, radius: 50_000 } };
+    }
+    const j = await placesCall(body);
+    const places = (j.places || [])
+      .filter(p => p.businessStatus !== 'CLOSED_PERMANENTLY')
+      .map(placeOut).filter(usable);
+    return send(res, 200, { places });
+  }
+
+  throw new HttpError(400, 'mode must be nearby or text');
+}
+
 /* -------------------------------------------------------------- router -- */
 
 async function route(req, res) {
@@ -457,6 +555,7 @@ async function route(req, res) {
   if ((m = /^\/rest\/v1\/([a-z_]+)$/.exec(p))) return handleRest(req, res, me, m[1], url.searchParams);
   if (p.startsWith('/storage/v1/')) return handleStorage(req, res, me, p.slice('/storage/v1/'.length), url.searchParams);
   if (p === '/functions/v1/gemini-proxy') return handleGemini(req, res, me, url.searchParams);
+  if (p === '/functions/v1/places') return handlePlaces(req, res, me);
   throw new HttpError(404, 'Not found');
 }
 
