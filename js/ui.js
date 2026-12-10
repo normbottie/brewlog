@@ -115,7 +115,22 @@ export function toast(msg, ms = 2400) {
    put the scroll position back when the last sheet closes. */
 let lockedY = null;
 let openSheets = 0;
+/* In the installed app (iOS home screen) pinning the body backfires: a page
+   that can't scroll makes iOS fall back to its small viewport, and the sheet
+   ended ~90px above the screen's bottom edge. There, leave the page
+   scrollable and swallow scroll gestures that don't start in the sheet's
+   list instead (the list itself won't chain: overscroll-behavior: contain). */
+const installed = navigator.standalone === true || window.matchMedia?.('(display-mode: standalone)').matches;
+const blockPageScroll = (e) => {
+  if (!document.body.classList.contains('sheet-open')) return;
+  if (!e.target.closest?.('.sheet-body')) e.preventDefault();
+};
+if (installed) {
+  document.addEventListener('touchmove', blockPageScroll, { passive: false });
+  document.addEventListener('wheel', blockPageScroll, { passive: false });   // iPad trackpad / mouse
+}
 function lockPage() {
+  if (installed) return;
   if (lockedY !== null) return;
   lockedY = window.scrollY;
   Object.assign(document.body.style, { position: 'fixed', top: `-${lockedY}px`, left: '0', right: '0', width: '100%' });
