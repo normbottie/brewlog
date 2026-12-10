@@ -4,10 +4,22 @@
 
 import { fold } from './search.js';
 
-/* overpass.kumi.systems and overpass.private.coffee stopped working (HTML error
-   pages, no CORS), and overpass-api.de now answers some clients with a 200 that
-   carries {"error": "...banned..."} instead of data. So: two mirrors, any error
-   payload counts as a failure, and Nominatim is the last resort (see below). */
+/* Our own Overpass servers, on the Brewlog server (same origin, behind
+   Cloudflare Access), one per state; they answer in well under a second.
+   Boxes are the states' rough bounds. Outside them, or if one is down, the
+   public servers below take over. */
+const LOCAL_OVERPASS = [
+  { state: 'FL', url: './overpass/fl/api/interpreter', south: 24.3, north: 31.1, west: -87.7, east: -79.8 },
+  { state: 'NC', url: './overpass/nc/api/interpreter', south: 33.8, north: 36.6, west: -84.4, east: -75.4 },
+];
+const localOverpassFor = ({ lat, lng }) => LOCAL_OVERPASS.find(r =>
+  lat > r.south && lat < r.north && lng > r.west && lng < r.east);
+
+/* Public Overpass servers. overpass.kumi.systems and overpass.private.coffee
+   stopped working (HTML error pages, no CORS), and overpass-api.de is often at
+   capacity, answering with a 502 or a 200 that carries {"error": ...} instead
+   of data. So: two mirrors, any error payload counts as a failure, and
+   Nominatim joins in if they're slow (see below). */
 const ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
@@ -100,11 +112,10 @@ export async function nearbyCafes({ lat, lng }, radius = 1500) {
 );
 out center;`;
 
-  /* Overpass mirrors vary from fast to unusable minute to minute, so ask
-     both at once (each retried once if it's briefly overloaded), take
-     whichever answers first, and give up after 25s
-     rather than leaving the user watching a spinner. If none of them
-     works, fall back to Nominatim's cafe search. */
+  /* Public Overpass mirrors vary from fast to unusable minute to minute, so
+     ask both at once (each retried once if it's briefly overloaded), take
+     whichever answers first, and give up after 25s rather than leaving the
+     user watching a spinner. */
   const ask = async (url, signal) => {
       const res = await fetch(url, {
         method: 'POST',
@@ -154,6 +165,16 @@ out center;`;
         .sort((a, b) => a.distance - b.distance);
   };
 
+  /* 1. Our own server for that state, if there is one. A failure here (it's
+        being rebuilt, or the server is down) just falls through to the public ones. */
+  const local = localOverpassFor({ lat, lng });
+  if (local && typeof location !== 'undefined') {
+    try {
+      return await ask(new URL(local.url, location.href).href, AbortSignal.timeout(8000));
+    } catch { /* fall through */ }
+  }
+
+  /* 2. Public servers, with Nominatim as backup. */
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 25000);
   const askRetry = async (url, signal) => {
@@ -167,7 +188,7 @@ out center;`;
 
   const overpass = Promise.any(ENDPOINTS.map(u => askRetry(u, controller.signal)));
   /* Nominatim joins the race if Overpass has failed, or hasn't answered in
-     8s. An empty Nominatim answer doesn't count, so a slow but complete
+     4s. An empty Nominatim answer doesn't count, so a slow but complete
      Overpass reply can still win. */
   const nominatim = new Promise((resolve, reject) => {
     let started = false;
@@ -177,7 +198,7 @@ out center;`;
       nominatimCafes({ lat, lng }, radius)
         .then(r => (r.length ? resolve(r) : reject(new Error('no results'))), reject);
     };
-    const wait = setTimeout(go, 8000);
+    const wait = setTimeout(go, 4000);
     overpass.then(() => clearTimeout(wait), () => { clearTimeout(wait); go(); });
   });
 
