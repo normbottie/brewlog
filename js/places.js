@@ -4,9 +4,13 @@
 
 import { fold } from './search.js';
 
+/* overpass.kumi.systems and overpass.private.coffee stopped working (HTML error
+   pages, no CORS), and overpass-api.de now answers some clients with a 200 that
+   carries {"error": "...banned..."} instead of data. So: two mirrors, any error
+   payload counts as a failure, and Nominatim is the last resort (see below). */
 const ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
-  'https://overpass.kumi.systems/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
 
 /* Chains, excluded from the *sweep* of an area — "every café near me" is a
@@ -97,8 +101,10 @@ export async function nearbyCafes({ lat, lng }, radius = 1500) {
 out center;`;
 
   /* Overpass mirrors vary from fast to unusable minute to minute, so ask
-     both at once, take whichever answers first, and give up after 15s
-     rather than leaving the user watching a spinner. */
+     both at once (each retried once if it's briefly overloaded), take
+     whichever answers first, and give up after 25s
+     rather than leaving the user watching a spinner. If none of them
+     works, fall back to Nominatim's cafe search. */
   const ask = async (url, signal) => {
       const res = await fetch(url, {
         method: 'POST',
@@ -108,13 +114,20 @@ out center;`;
       });
       if (!res.ok) {
         const body = await res.text().catch(() => '');
-        throw new Error(
+        throw Object.assign(new Error(
           res.status === 429 ? 'The cafe database is rate-limiting us — try again in a minute'
           : res.status === 504 ? 'The cafe database timed out — try again'
           : `Cafe lookup failed (${res.status})${body ? ': ' + body.slice(0, 120) : ''}`
-        );
+        ), { retry: res.status >= 502 && res.status <= 504 });
       }
-      const json = await res.json();
+      let json;
+      try { json = await res.json(); }
+      catch { throw new Error('The cafe database sent back something unreadable'); }
+      // Overpass reports bans, timeouts and runtime errors inside a 200
+      if (!json || json.error || (!json.elements && json.remark)) {
+        throw new Error('The cafe database refused the search: ' +
+          String(json?.error || json?.remark || 'no data').slice(0, 120));
+      }
       const seen = new Set();
       return (json.elements || [])
         .map((el) => {
@@ -142,19 +155,86 @@ out center;`;
   };
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
+  const timer = setTimeout(() => controller.abort(), 25000);
+  const askRetry = async (url, signal) => {
+    try { return await ask(url, signal); }
+    catch (err) {
+      if (!err.retry || signal.aborted) throw err;
+      await new Promise(r => setTimeout(r, 1000));
+      return ask(url, signal);
+    }
+  };
+
+  const overpass = Promise.any(ENDPOINTS.map(u => askRetry(u, controller.signal)));
+  /* Nominatim joins the race if Overpass has failed, or hasn't answered in
+     8s. An empty Nominatim answer doesn't count, so a slow but complete
+     Overpass reply can still win. */
+  const nominatim = new Promise((resolve, reject) => {
+    let started = false;
+    const go = () => {
+      if (started) return;
+      started = true;
+      nominatimCafes({ lat, lng }, radius)
+        .then(r => (r.length ? resolve(r) : reject(new Error('no results'))), reject);
+    };
+    const wait = setTimeout(go, 8000);
+    overpass.then(() => clearTimeout(wait), () => { clearTimeout(wait); go(); });
+  });
+
   try {
-    return await Promise.any(ENDPOINTS.map(u => ask(u, controller.signal)));
+    return await Promise.any([overpass, nominatim]);
   } catch (err) {
-    const inner = err?.errors?.[0];
+    const [op, nom] = err?.errors || [];
+    if (nom?.message === 'no results' && !controller.signal.aborted) return [];
     if (controller.signal.aborted) {
       throw new Error('The cafe database is being slow right now — try again in a moment');
     }
-    throw new Error(inner?.message || err?.message || 'Could not reach the cafe database');
+    const msg = op?.errors?.[0]?.message || op?.message || '';
+    throw new Error(!msg || /failed to fetch|load failed|networkerror/i.test(msg)
+      ? 'Could not reach the cafe database — check your connection and try again'
+      : msg);
   } finally {
     clearTimeout(timer);
     controller.abort();
   }
+}
+
+/* Fallback for nearbyCafes: Nominatim's amenity=cafe search inside the circle's
+   bounding box. It caps at 40 results and misses shop=coffee, so it's only used
+   when every Overpass mirror has failed. */
+async function nominatimCafes(center, radius) {
+  const d = radius / 111320; // metres to degrees of latitude
+  const params = new URLSearchParams({
+    format: 'jsonv2', amenity: 'cafe', limit: '40', addressdetails: '1',
+    viewbox: viewbox(center, d), bounded: '1',
+  });
+  const res = await fetch(`https://nominatim.openstreetmap.org/search?${params}`,
+    { signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw new Error(`Place search failed (${res.status})`);
+  const seen = new Set();
+  return ((await res.json()) || [])
+    .map((p) => {
+      const plat = parseFloat(p.lat), plng = parseFloat(p.lon);
+      const name = (p.name || '').trim();
+      if (!name || !Number.isFinite(plat) || !Number.isFinite(plng)) return null;
+      if (isChain({ name })) return null;
+      const distance = distanceMeters(center, { lat: plat, lng: plng });
+      if (distance > radius) return null;
+      const key = name.toLowerCase() + Math.round(plat * 1e4) + Math.round(plng * 1e4);
+      if (seen.has(key)) return null;
+      seen.add(key);
+      return {
+        osm_id: `${p.osm_type}/${p.osm_id}`,
+        name,
+        address: nominatimAddress(p.address, p.display_name),
+        lat: plat,
+        lng: plng,
+        distance,
+        tags: { amenity: 'cafe' },
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.distance - b.distance);
 }
 
 /* Places matching a name, for finding somewhere you haven't logged yet.
