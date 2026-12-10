@@ -303,7 +303,7 @@ export async function render(root) {
       }
       nearStatus.textContent = `${found.length} place${found.length === 1 ? '' : 's'} match “${q}”.`;
       if (mapRef) {
-        if (searchRing) { mapRef.removeLayer(searchRing); searchRing = null; }
+        clearArea(); // a name lookup replaces any area circle
         mapRef.setView([found[0].lat, found[0].lng], Math.max(mapRef.getZoom(), 14));
       }
       showNearbySheet(found, cafes, paint, {
