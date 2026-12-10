@@ -1370,6 +1370,12 @@ body.sheet-open #tabbar { visibility: hidden; }
      the large viewport keeps the full-height viewport engaged. */
   #app { min-height: calc(100lvh + 2px); padding-top: calc(var(--safe-top) + 8px); }
 
+  /* Same quirk under an open sheet: the page is pinned (it can't scroll), so
+     iOS drops to the small viewport and a bottom-anchored backdrop ended
+     ~90px above the screen's edge, leaving a dark band under the sheet.
+     There are no browser toolbars here, so the full large viewport is right. */
+  .sheet-backdrop { bottom: auto; height: 100lvh; }
+
   #tabbar {
     bottom: 0;
     width: 100%;
