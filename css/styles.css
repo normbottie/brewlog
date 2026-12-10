@@ -1247,7 +1247,9 @@ a.cafe-row:active { transform: scale(.988); }
   backdrop-filter: blur(38px) saturate(180%);
   border: 1px solid var(--glass-brd-hi);
   border-bottom: none;
-  padding: 12px 18px calc(var(--safe-bottom) + 26px);
+  /* no bottom padding here: it belongs to the scrolling body, or it leaves a
+     dead strip under a list that's chopped off above it */
+  padding: 12px 18px 0;
   animation: sheetUp .38s var(--ease);
   -webkit-overflow-scrolling: touch;
 }
@@ -1273,7 +1275,8 @@ a.cafe-row:active { transform: scale(.988); }
 .sheet-body {
   flex: 1 1 auto; min-height: 0;
   overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
-  margin: 0 -18px; padding: 0 18px;   /* scrollbar at the sheet's edge, content where it was */
+  margin: 0 -18px;   /* scrollbar at the sheet's edge, content where it was */
+  padding: 0 18px calc(var(--safe-bottom) + 26px);
 }
 /* The tab bar isn't needed under a sheet, and Safari can paint its frosted
    glass over the sheet regardless of z-index. */
