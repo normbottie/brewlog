@@ -1,21 +1,13 @@
-/* Brewlog service worker — app shell cached, map tiles cached opportunistically. */
+/* Brewlog service worker — app shell cached. Google map tiles are never cached (Google's terms). */
 
-const VERSION = 'brewlog-v17';
+const VERSION = 'brewlog-v18';
 const SHELL = `${VERSION}-shell`;
-const TILES = `${VERSION}-tiles`;
 
 const SHELL_FILES = [
   './',
   './index.html',
   './manifest.json',
   './css/styles.css',
-  './vendor/leaflet.css',
-  './vendor/leaflet.js',
-  './vendor/maplibre-gl.css',
-  './vendor/maplibre-gl.js',
-  './vendor/leaflet-maplibre-gl.js',
-  './vendor/images/marker-icon.png',
-  './vendor/images/marker-shadow.png',
   './js/app.js',
   './js/idb.js',
   './js/search.js',
@@ -27,6 +19,7 @@ const SHELL_FILES = [
   './js/seed.js',
   './js/places.js',
   './js/cluster.js',
+  './js/gmap.js',
   './js/card.js',
   './js/auth.js',
   './js/config.js',
@@ -73,28 +66,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(request.url);
 
   // never cache API traffic
-  if (/supabase\.co|googleapis\.com|api\.openai\.com|nominatim|overpass/.test(url.hostname)) return;
-
-  // map tiles/styles/sprites/fonts: cache-first, capped
-  if (/tile\.openstreetmap\.org$|tiles\.stadiamaps\.com$/.test(url.hostname)) {
-    e.respondWith(
-      caches.open(TILES).then(async (cache) => {
-        const hit = await cache.match(request);
-        if (hit) return hit;
-        try {
-          const res = await fetch(request);
-          if (res.ok) {
-            cache.put(request, res.clone());
-            trimCache(TILES, 400);
-          }
-          return res;
-        } catch {
-          return hit || Response.error();
-        }
-      })
-    );
-    return;
-  }
+  if (/supabase\.co|googleapis\.com|gstatic\.com|google\.com|api\.openai\.com|nominatim|overpass/.test(url.hostname)) return;
 
   if (url.origin !== location.origin) return;
 
@@ -120,10 +92,3 @@ self.addEventListener('fetch', (e) => {
   );
 });
 
-async function trimCache(name, max) {
-  const cache = await caches.open(name);
-  const keys = await cache.keys();
-  if (keys.length > max) {
-    for (const k of keys.slice(0, keys.length - max)) await cache.delete(k);
-  }
-}

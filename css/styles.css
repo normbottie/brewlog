@@ -993,14 +993,20 @@ input[type=range]::-moz-range-thumb {
   z-index: 0;
 }
 .leaflet-container { background: #14100D !important; font: inherit !important; }
-.map-two-finger {
-  position: absolute; inset: 0; z-index: 1000;
-  display: flex; align-items: center; justify-content: center;
-  background: rgba(16,13,11,.55); color: #F3E9DC;
-  font-size: 15px; font-weight: 600; text-align: center; padding: 20px;
-  pointer-events: none; opacity: 0; transition: opacity .25s;
+.map-unavailable {
+  height: 100%; display: flex; align-items: center; justify-content: center;
+  padding: 20px; text-align: center; color: var(--text-faint); font-size: 14px;
 }
-.map-two-finger.on { opacity: 1; }
+/* Google's InfoWindow is white, so its text is dark. */
+.map-popup { color: #1B1410; font-size: 14px; line-height: 1.45; }
+.map-popup .stars, .map-popup .who { color: #7A6450; }
+.map-popup a { color: #8A5A2B; font-weight: 600; }
+/* A freshly dropped pin, with its "drag me" note above it. */
+.pin-drop { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.pin-tip {
+  background: rgba(16,13,11,.88); color: #F3E9DC; font-size: 12px; font-weight: 600;
+  padding: 4px 8px; border-radius: 6px; white-space: nowrap;
+}
 .leaflet-control-attribution {
   background: rgba(16,13,11,.76) !important;
   color: var(--text-faint) !important;

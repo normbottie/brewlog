@@ -116,6 +116,20 @@ async function googlePlaces(body) {
   }
 }
 
+/**
+ * Current location and address for saved Google place IDs.
+ * Resolves to { [placeId]: { id, lat, lng, address } | { missing: true } },
+ * or null if Google isn't available right now.
+ */
+export async function googleDetails(ids) {
+  if (!ids.length) return {};
+  const places = await googlePlaces({ mode: 'details', ids });
+  if (!places) return null;
+  const out = {};
+  for (const p of places) out[p.request_id] = p.missing ? { missing: true } : p;
+  return out;
+}
+
 const googleTags = (types = []) =>
   types.includes('coffee_shop') ? { shop: 'coffee' }
   : types.includes('cafe') ? { amenity: 'cafe' }
@@ -135,6 +149,7 @@ export async function nearbyCafes({ lat, lng }, radius = 1500) {
       .map(p => ({
         osm_id: `google/${p.id}`,
         source: 'google',
+        place_id: p.id,
         name: p.name,
         address: p.address,
         lat: p.lat,
@@ -377,11 +392,15 @@ export async function searchPlacesByName(q, near = null, limit = 12) {
   if (!query) return [];
   const anchored = near && Number.isFinite(near.lat) && Number.isFinite(near.lng);
 
-  // Google first: it knows far more small businesses. Its order is relevance.
+  // Google first: it knows far more small businesses. Its order is relevance,
+  // except that coffee places go first: this is a coffee app.
   const g = await googlePlaces({ mode: 'text', q: query, ...(anchored ? { lat: near.lat, lng: near.lng } : {}) });
   if (g && g.length) {
-    return g.slice(0, limit).map(p => ({
+    const coffee = (p) => (p.types || []).some(t => /cafe|coffee|tea_house|bakery/.test(t)) ? 0 : 1;
+    return g.map((p, i) => ({ p, i })).sort((a, b) => coffee(a.p) - coffee(b.p) || a.i - b.i).map(x => x.p)
+      .slice(0, limit).map(p => ({
       source: 'google',
+      place_id: p.id,
       name: p.name,
       address: p.address,
       lat: p.lat,

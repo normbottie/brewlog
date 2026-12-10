@@ -25,6 +25,10 @@ const IMG_DIR = path.join(DATA_DIR, 'images');
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
 const GEMINI_KEY = process.env.GEMINI_API_KEY || '';
 const PLACES_KEY = process.env.GOOGLE_PLACES_API_KEY || '';
+// The browser's map key: restricted (in Google Cloud) to the Maps JavaScript API
+// and this site, so it's safe to hand to signed-in browsers.
+const MAPS_BROWSER_KEY = process.env.GOOGLE_MAPS_BROWSER_KEY || '';
+const MAPS_MAP_ID = process.env.GOOGLE_MAPS_MAP_ID || 'DEMO_MAP_ID';
 // Google bills per request: a hard daily ceiling on what this server will send.
 const PLACES_DAILY_CAP = Number(process.env.GOOGLE_PLACES_DAILY_CAP || 300);
 const BUCKET = 'bag-images';
@@ -444,11 +448,15 @@ const PLACES_FIELDS = [
 ].join(',');
 const COFFEEISH = /cafe|coffee|tea_house|bakery|juice|dessert/;
 
-async function placesCall(body) {
+function countPlacesCall() {
   const day = new Date().toISOString().slice(0, 10);
   if (placesUse.day !== day) { placesUse.day = day; placesUse.count = 0; }
   if (placesUse.count >= PLACES_DAILY_CAP) throw new HttpError(429, 'Daily Google search limit reached', 'places_cap');
   placesUse.count++;
+}
+
+async function placesCall(body) {
+  countPlacesCall();
   const up = await fetch('https://places.googleapis.com/v1/places:searchText', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': PLACES_KEY, 'X-Goog-FieldMask': PLACES_FIELDS },
@@ -461,6 +469,26 @@ async function placesCall(body) {
     throw new HttpError(502, 'Google place search failed', 'places_upstream');
   }
   return json;
+}
+
+/* Place Details for one saved place ID: only location and address (the
+   cheapest field tier). Google may answer with a newer ID for the same place. */
+const DETAILS_FIELDS = 'id,location,shortFormattedAddress,formattedAddress,businessStatus';
+const PLACE_ID_RE = /^[A-Za-z0-9_-]{10,300}$/;
+async function placeDetails(id) {
+  countPlacesCall();
+  const up = await fetch('https://places.googleapis.com/v1/places/' + encodeURIComponent(id), {
+    headers: { 'X-Goog-Api-Key': PLACES_KEY, 'X-Goog-FieldMask': DETAILS_FIELDS },
+    signal: AbortSignal.timeout(15_000),
+  });
+  const json = await up.json().catch(() => ({}));
+  if (up.status === 404 || json?.error?.status === 'NOT_FOUND') return { request_id: id, missing: true };
+  if (!up.ok) {
+    console.error('[places] details', up.status, json?.error?.status || '');
+    throw new HttpError(502, 'Google place details failed', 'places_upstream');
+  }
+  if (json.businessStatus === 'CLOSED_PERMANENTLY') return { request_id: id, missing: true };
+  return { request_id: id, ...placeOut(json), name: undefined, types: undefined };
 }
 
 const placeOut = (p) => ({
@@ -523,7 +551,15 @@ async function handlePlaces(req, res, me) {
     return send(res, 200, { places });
   }
 
-  throw new HttpError(400, 'mode must be nearby or text');
+  if (b.mode === 'details') {
+    const ids = Array.isArray(b.ids) ? [...new Set(b.ids.map(String))].filter(i => PLACE_ID_RE.test(i)).slice(0, 25) : [];
+    if (!ids.length) throw new HttpError(400, 'Need ids');
+    const places = [];
+    for (const id of ids) places.push(await placeDetails(id));
+    return send(res, 200, { places });
+  }
+
+  throw new HttpError(400, 'mode must be nearby, text or details');
 }
 
 /* -------------------------------------------------------------- router -- */
@@ -556,6 +592,10 @@ async function route(req, res) {
   if (p.startsWith('/storage/v1/')) return handleStorage(req, res, me, p.slice('/storage/v1/'.length), url.searchParams);
   if (p === '/functions/v1/gemini-proxy') return handleGemini(req, res, me, url.searchParams);
   if (p === '/functions/v1/places') return handlePlaces(req, res, me);
+  if (p === '/functions/v1/maps-config' && req.method === 'GET') {
+    if (!MAPS_BROWSER_KEY) return send(res, 503, { code: 'maps_off', message: 'No Google Maps key on the server' });
+    return send(res, 200, { key: MAPS_BROWSER_KEY, mapId: MAPS_MAP_ID });
+  }
   throw new HttpError(404, 'Not found');
 }
 

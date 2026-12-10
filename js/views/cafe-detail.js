@@ -5,7 +5,7 @@ import {
   beansForCafe, beanImageURL,
 } from '../store.js';
 import { h, esc, icon, stars, bindStars, toast, confirmSheet, fmtDate, ownerBadge, goReplace } from '../ui.js';
-import { STADIA_API_KEY } from '../config.js';
+import { loadGoogleMaps, createMap, htmlMarker, mapUnavailable } from '../gmap.js';
 
 export async function render(root, id) {
   const cafe = await getCafe(id);
@@ -134,23 +134,13 @@ export async function render(root, id) {
 
   root.appendChild(view);
 
-  let map = null;
-  if (hasPin && window.L) {
-    map = L.map('map', { zoomControl: false, attributionControl: true }).setView([cafe.lat, cafe.lng], 16);
-    // Same Stadia vector basemap as the cafes list map (see cafes.js) — CARTO's
-    // dark_all now needs its own key and was never updated here when the list
-    // map moved off it.
-    L.maplibreGL({
-      style: `https://tiles.stadiamaps.com/styles/alidade_smooth_dark.json?api_key=${STADIA_API_KEY}`,
-      attributionControl: false,
-    }).addTo(map);
-    map.attributionControl.addAttribution(
-      '&copy; <a href="https://stadiamaps.com/">Stadia Maps</a> &copy; <a href="https://openmaptiles.org/">OpenMapTiles</a> &copy; OpenStreetMap contributors'
-    );
-    L.marker([cafe.lat, cafe.lng], {
-      icon: L.divIcon({ className: '', html: '<div class="pin"></div>', iconSize: [30, 30], iconAnchor: [15, 28] }),
-    }).addTo(map);
-    setTimeout(() => map.invalidateSize(), 120);
+  if (hasPin) {
+    const el = view.querySelector('#map');
+    loadGoogleMaps().then(() => {
+      if (!el.isConnected) return;
+      const map = createMap(el, { center: { lat: cafe.lat, lng: cafe.lng }, zoom: 16, controls: false });
+      htmlMarker(map, { lat: cafe.lat, lng: cafe.lng }, '<div class="pin"></div>', { title: cafe.name || '' });
+    }).catch(err => mapUnavailable(el, err.message));
   }
 
   beans.forEach(async (b) => {
@@ -159,5 +149,5 @@ export async function render(root, id) {
     if (url && img) { img.src = url; img.hidden = false; }
   });
 
-  return { destroy() { if (map) map.remove(); } };
+  return { destroy() {} };
 }

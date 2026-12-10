@@ -2,10 +2,13 @@
 
 import { listCafes, saveCafe, blankCafe, membersById, sharingMembers, isForeign, isWishlist } from '../store.js';
 import { h, esc, icon, stars, empty, sheet, toast, bindStars, ownerBadge, memberColor } from '../ui.js';
-import { nearbyCafes, searchPlacesByName, locate, formatDistance, distanceMeters, addressAt } from '../places.js';
+import { nearbyCafes, searchPlacesByName, locate, formatDistance, distanceMeters, addressAt, googleDetails } from '../places.js';
 import { clusterLayer } from '../cluster.js';
 import { matches } from '../search.js';
-import { STADIA_API_KEY } from '../config.js';
+import {
+  loadGoogleMaps, mapUnavailable, createMap, htmlMarker, markerPos, removeMarker,
+  center, fitPoints, fitCircle, visibleRadius,
+} from '../gmap.js';
 
 let mapRef = null;
 let clusters = null;
@@ -188,18 +191,15 @@ export async function render(root) {
   const areaBar = view.querySelector('[data-areabar]');
   const MIN_R = 150, MAX_R = 10000;
   const WALKING = 800;                       // ~half a mile
-  let area = null;                           // { center: L.LatLng, radius: m }
+  let area = null;                           // { center: {lat, lng}, radius: m }
   let areaCircle = null, centerGrip = null, edgeGrip = null;
 
   const clampR = (r) => Math.min(MAX_R, Math.max(MIN_R, r));
-  const gripIcon = (cls) => L.divIcon({
-    className: '', html: `<div class="${cls}"></div>`, iconSize: [26, 26], iconAnchor: [13, 13],
-  });
 
   /* A point `meters` due east of centre — where the resize grip parks. */
   function eastOf(center, meters) {
     const perDeg = 111320 * Math.cos(center.lat * Math.PI / 180);
-    return L.latLng(center.lat, center.lng + meters / (perDeg || 1));
+    return { lat: center.lat, lng: center.lng + meters / (perDeg || 1) };
   }
 
   function areaLabel() {
@@ -210,50 +210,49 @@ export async function render(root) {
   }
 
   function clearArea() {
-    [areaCircle, centerGrip, edgeGrip].forEach(l => { if (l && mapRef) mapRef.removeLayer(l); });
+    if (areaCircle) areaCircle.setMap(null);
+    removeMarker(centerGrip);
+    removeMarker(edgeGrip);
     areaCircle = centerGrip = edgeGrip = null;
     area = null;
     areaBar.hidden = true;
   }
 
-  function setArea(center, radius) {
+  function setArea(c, radius) {
     if (!mapRef) return;
     clearArea();
-    area = { center: L.latLng(center.lat, center.lng), radius: clampR(radius) };
+    area = { center: { lat: c.lat, lng: c.lng }, radius: clampR(radius) };
 
-    areaCircle = L.circle(area.center, {
-      radius: area.radius,
-      color: '#E4C79A', weight: 1.5, opacity: .8,
+    areaCircle = new google.maps.Circle({
+      map: mapRef, center: area.center, radius: area.radius,
+      strokeColor: '#E4C79A', strokeWeight: 1.5, strokeOpacity: .8,
       fillColor: '#E4C79A', fillOpacity: .09,
-      interactive: false,
-    }).addTo(mapRef);
-
-    centerGrip = L.marker(area.center, {
-      icon: gripIcon('area-dot'), draggable: true, zIndexOffset: 900,
-    }).addTo(mapRef);
-    edgeGrip = L.marker(eastOf(area.center, area.radius), {
-      icon: gripIcon('area-grip'), draggable: true, zIndexOffset: 900,
-    }).addTo(mapRef);
-
-    centerGrip.on('drag', () => {
-      area.center = centerGrip.getLatLng();
-      areaCircle.setLatLng(area.center);
-      edgeGrip.setLatLng(eastOf(area.center, area.radius));
+      clickable: false,
     });
-    edgeGrip.on('drag', () => {
-      area.radius = clampR(mapRef.distance(area.center, edgeGrip.getLatLng()));
+    centerGrip = htmlMarker(mapRef, area.center, '<div class="area-dot"></div>',
+      { draggable: true, anchor: 'center', zIndex: 900, title: 'Drag to move the search area' });
+    edgeGrip = htmlMarker(mapRef, eastOf(area.center, area.radius), '<div class="area-grip"></div>',
+      { draggable: true, anchor: 'center', zIndex: 900, title: 'Drag to resize the search area' });
+
+    centerGrip.addListener('drag', () => {
+      area.center = markerPos(centerGrip);
+      areaCircle.setCenter(area.center);
+      edgeGrip.position = eastOf(area.center, area.radius);
+    });
+    edgeGrip.addListener('drag', () => {
+      area.radius = clampR(distanceMeters(area.center, markerPos(edgeGrip)));
       areaCircle.setRadius(area.radius);
       areaLabel();
     });
     /* Snap the grip back to due east on release, so it doesn't drift round
        the circle and become hard to find next time. */
-    edgeGrip.on('dragend', () => edgeGrip.setLatLng(eastOf(area.center, area.radius)));
+    edgeGrip.addListener('dragend', () => { edgeGrip.position = eastOf(area.center, area.radius); });
 
     areaBar.hidden = false;
     areaLabel();
     nearStatus.textContent =
       'Drag the middle to move the circle, or the grip on its edge to resize. Nothing is searched until you tap Search.';
-    mapRef.fitBounds(areaCircle.getBounds(), { padding: [30, 30] });
+    fitCircle(mapRef, area.center, area.radius);
   }
 
   async function runSearch(btn) {
@@ -293,7 +292,7 @@ export async function render(root) {
     btn.innerHTML = `<span class="spinner"></span> Looking up “${esc(q)}”…`;
     nearStatus.innerHTML = `<span class="busy"><span class="spinner"></span>Looking it up…</span>`;
     try {
-      const near = mapRef ? (({ lat, lng }) => ({ lat, lng }))(mapRef.getCenter()) : null;
+      const near = mapRef ? center(mapRef) : null;
       const found = await searchPlacesByName(q, near);
       if (!found.length) {
         nearStatus.textContent =
@@ -304,7 +303,8 @@ export async function render(root) {
       nearStatus.textContent = `${found.length} place${found.length === 1 ? '' : 's'} match “${q}”.`;
       if (mapRef) {
         clearArea(); // a name lookup replaces any area circle
-        mapRef.setView([found[0].lat, found[0].lng], Math.max(mapRef.getZoom(), 14));
+        mapRef.setCenter({ lat: found[0].lat, lng: found[0].lng });
+        mapRef.setZoom(Math.max(mapRef.getZoom(), 14));
       }
       showNearbySheet(found, cafes, paint, {
         title: `Matches for “${q}”`,
@@ -336,14 +336,8 @@ export async function render(root) {
 
   view.querySelector('[data-here]').onclick = () => {
     if (!mapRef) { nearStatus.textContent = 'Map is still loading'; return; }
-    const c = mapRef.getCenter();
-    const b = mapRef.getBounds();
     /* the largest circle that still fits on screen */
-    const r = Math.min(
-      mapRef.distance(c, L.latLng(b.getNorth(), c.lng)),
-      mapRef.distance(c, L.latLng(c.lat, b.getEast())),
-    );
-    setArea({ lat: c.lat, lng: c.lng }, r);
+    setArea(center(mapRef), visibleRadius(mapRef));
   };
 
   view.querySelector('[data-cancelarea]').onclick = () => {
@@ -357,88 +351,68 @@ export async function render(root) {
   paint();
 
   /* ---- map ---- */
-  await whenLeaflet();
+  /* Google's terms let us keep its coordinates for 30 days: refresh any
+     café saved from a Google result before then (see refreshGoogleCafes). */
+  refreshGoogleCafes(cafes).then((changed) => {
+    if (changed && clusters) clusters.set(cafes.filter(c => Number.isFinite(c.lat) && Number.isFinite(c.lng)));
+  });
+
   const pinned = cafes.filter(c => Number.isFinite(c.lat) && Number.isFinite(c.lng));
-  /* On a touch screen, one finger scrolls the page and two move the map
-     (pinch-zoom pans as well as zooms), so the map can't trap a scroll. */
-  const touchFirst = window.matchMedia?.('(pointer: coarse)').matches;
-  const map = L.map('map', {
-    zoomControl: true,
-    attributionControl: true,
-    doubleClickZoom: true,   // stated, since a click handler shares the gesture
-    tap: true,
-    dragging: !touchFirst,
-  })
-    .setView(pinned.length ? [pinned[0].lat, pinned[0].lng] : [40.7128, -74.006], pinned.length ? 13 : 11);
+  const mapEl = view.querySelector('#map');
+  try {
+    await loadGoogleMaps();
+  } catch (err) {
+    mapUnavailable(mapEl, err.message);
+    return { destroy() {} };
+  }
+  if (!mapEl.isConnected) return { destroy() {} };   // navigated away while loading
+
+  const map = createMap(mapEl, {
+    center: pinned.length ? { lat: pinned[0].lat, lng: pinned[0].lng } : { lat: 40.7128, lng: -74.006 },
+    zoom: pinned.length ? 13 : 11,
+  });
   mapRef = map;
-  if (touchFirst) twoFingerHint(map);
   /* A seam for the tests: clustering is a function of zoom, and driving
      that through the zoom control one click at a time makes for a test
      that checks the control more than the clustering. Reading only. */
   window.__brewlogMap = map;
 
-  /* Stadia's "Alidade Smooth Dark" vector style, not Esri's Dark Gray Canvas:
-     Esri's free tiles are a fixed 256px/96dpi raster with no @2x variant, so
-     they looked soft on any retina screen — a limit of that source, not a
-     bug. MapLibre GL renders the vectors itself, so it's sharp at any zoom
-     and any device pixel ratio. Needs a free Stadia key (STADIA_API_KEY in
-     config.js); attributionControl:false because Leaflet already draws one
-     (added below) — two attribution controls would stack. */
-  L.maplibreGL({
-    style: `https://tiles.stadiamaps.com/styles/alidade_smooth_dark.json?api_key=${STADIA_API_KEY}`,
-    attributionControl: false,
-  }).addTo(map);
-  map.attributionControl.addAttribution(
-    '&copy; <a href="https://stadiamaps.com/">Stadia Maps</a> &copy; <a href="https://openmaptiles.org/">OpenMapTiles</a> &copy; OpenStreetMap contributors'
-  );
-
-  const pinIcon = L.divIcon({ className: '', html: '<div class="pin"></div>', iconSize: [30, 30], iconAnchor: [15, 28] });
   /* A hollow pin reads as "not been there yet" without needing a legend. */
-  const ownerPin = (c) => {
+  const pinHtml = (c) => {
     const want = isWishlist(c);
-    if (!isForeign(c)) {
-      if (!want) return pinIcon;
-      return L.divIcon({ className: '', html: '<div class="pin want"></div>',
-                         iconSize: [30, 30], iconAnchor: [15, 28] });
-    }
+    if (!isForeign(c)) return `<div class="pin${want ? ' want' : ''}"></div>`;
     const color = memberColor(members.get(c.user_id)?._slot ?? -1);
-    return L.divIcon({
-      className: '',
-      html: `<div class="pin${want ? ' want' : ''}" style="${
-        want ? `border-color:${color};color:${color}` : `background:${color}`}"></div>`,
-      iconSize: [30, 30], iconAnchor: [15, 28],
+    return `<div class="pin${want ? ' want' : ''}" style="${
+      want ? `border-color:${color};color:${color}` : `background:${color}`}"></div>`;
+  };
+
+  const popup = new google.maps.InfoWindow();
+  const pinFor = (c) => {
+    const m = htmlMarker(map, { lat: c.lat, lng: c.lng }, pinHtml(c), { title: c.name || 'Untitled' });
+    const who = isForeign(c) ? members.get(c.user_id)?.display_name || 'Member' : null;
+    m.addListener('click', () => {
+      popup.setContent(`<div class="map-popup"><strong>${esc(c.name || 'Untitled')}</strong><br>
+        <span class="stars">${'★'.repeat(c.rating)}${'☆'.repeat(5 - c.rating)}</span><br>
+        ${who ? `<span class="who">rated by ${esc(who)}</span><br>` : ''}
+        <a href="#/cafe/${esc(c.id)}">Open</a></div>`);
+      popup.open({ map, anchor: m });
     });
+    return m;
   };
 
   /* Pins that overlap are merged into a count, splitting apart as you zoom
      in — a dozen cafés in one neighbourhood were otherwise a single
      unreadable pile. */
-  const pinFor = (c) => {
-    const m = L.marker([c.lat, c.lng], { icon: ownerPin(c) });
-    const who = isForeign(c) ? members.get(c.user_id)?.display_name || 'Member' : null;
-    m.bindPopup(`<strong>${esc(c.name || 'Untitled')}</strong><br>
-      <span style="color:#B4A392">${'★'.repeat(c.rating)}${'☆'.repeat(5 - c.rating)}</span><br>
-      ${who ? `<span style="color:#B4A392">rated by ${esc(who)}</span><br>` : ''}
-      <a href="#/cafe/${esc(c.id)}" style="color:#E4C79A">Open</a>`);
-    return m;
-  };
-
-  const clusterIcon = (group) => {
+  const clusterHtml = (group) => {
     const size = group.length > 24 ? 46 : group.length > 8 ? 41 : 36;
-    return L.divIcon({
-      className: '',
-      html: `<div class="pin-cluster" style="width:${size}px;height:${size}px">${group.length}</div>`,
-      iconSize: [size, size],
-      iconAnchor: [size / 2, size / 2],
-    });
+    return `<div class="pin-cluster" style="width:${size}px;height:${size}px">${group.length}</div>`;
   };
 
-  clusters = clusterLayer(map, { marker: pinFor, clusterIcon });
-  clusters.set(pinned);
-
-  if (pinned.length > 1) {
-    map.fitBounds(pinned.map(c => [c.lat, c.lng]), { padding: [40, 40] });
-  }
+  google.maps.event.addListenerOnce(map, 'idle', () => {
+    clusters = clusterLayer(map, { marker: pinFor, clusterHtml });
+    clusters.set(pinned);
+    if (pinned.length > 1) fitPoints(map, pinned, 40);
+  });
 
   /* Tapping the map drops a draggable pin you can nudge into place; the
      details sheet opens alongside it, and the pin clears if you cancel.
@@ -449,37 +423,41 @@ export async function render(root) {
   let draft = null;
   let dropTimer = null;
 
-  map.on('dblclick', () => { clearTimeout(dropTimer); dropTimer = null; });
-  map.on('click', (e) => { clearTimeout(dropTimer); dropTimer = setTimeout(() => dropPin(e), 260); });
+  map.addListener('dblclick', () => { clearTimeout(dropTimer); dropTimer = null; });
+  map.addListener('click', (e) => {
+    if (!e.latLng) return;
+    const at = { lat: e.latLng.lat(), lng: e.latLng.lng() };
+    clearTimeout(dropTimer);
+    dropTimer = setTimeout(() => dropPin(at), 260);
+  });
 
-  function dropPin(e) {
+  function dropPin(at) {
     dropTimer = null;
-    if (draft) map.removeLayer(draft);
-    draft = L.marker(e.latlng, { icon: pinIcon, draggable: true, autoPan: true }).addTo(map);
-    draft.bindTooltip('Drag me to adjust', { permanent: true, direction: 'top', offset: [0, -26] }).openTooltip();
+    popup.close();
+    removeMarker(draft);
+    draft = htmlMarker(map, at,
+      '<div class="pin-drop"><div class="pin-tip">Drag me to adjust</div><div class="pin"></div></div>',
+      { draggable: true, zIndex: 1000 });
 
     let openSheetHandle = null;
     const openSheet = () => {
       openSheetHandle?.close();
-      const p = draft.getLatLng();
-      openSheetHandle = addCafeSheet({ lat: p.lat, lng: p.lng }, cafes, () => {
-        if (draft) { map.removeLayer(draft); draft = null; }
+      openSheetHandle = addCafeSheet(markerPos(draft), cafes, () => {
+        removeMarker(draft); draft = null;
         paint();
       });
     };
 
     // moving the pin reopens the sheet with the new coordinates
-    draft.on('dragstart', () => openSheetHandle?.close());
-    draft.on('dragend', openSheet);
+    draft.addListener('dragstart', () => openSheetHandle?.close());
+    draft.addListener('dragend', openSheet);
     openSheet();
   }
-
-  setTimeout(() => map.invalidateSize(), 120);
 
   /* try to centre on the user, without nagging if denied */
   if (!pinned.length && navigator.geolocation) {
     navigator.geolocation.getCurrentPosition(
-      p => map.setView([p.coords.latitude, p.coords.longitude], 14),
+      p => { map.setCenter({ lat: p.coords.latitude, lng: p.coords.longitude }); map.setZoom(14); },
       () => {},
       { timeout: 6000 }
     );
@@ -487,44 +465,59 @@ export async function render(root) {
 
   return {
     destroy() {
-      clusters = null;   // its layer goes with the map
-      if (mapRef) { mapRef.remove(); mapRef = null; }
+      clusters?.remove();
+      clusters = null;
+      mapRef = null;   // the map goes with its element
     },
   };
 }
 
-/* "Use two fingers" note, shown when a one-finger swipe on the map scrolls
-   the page instead, so it doesn't feel broken. Taps never show it. */
-function twoFingerHint(map) {
-  const box = map.getContainer();
-  const note = document.createElement('div');
-  note.className = 'map-two-finger';
-  note.textContent = 'Use two fingers to move the map';
-  box.appendChild(note);
-  let start = null, timer = null;
-  box.addEventListener('touchstart', (e) => {
-    start = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
-    if (e.touches.length > 1) note.classList.remove('on');
-  }, { passive: true });
-  box.addEventListener('touchmove', (e) => {
-    if (!start || e.touches.length !== 1) return;
-    const t = e.touches[0];
-    if (Math.hypot(t.clientX - start.x, t.clientY - start.y) < 12) return; // a tap, not a swipe
-    start = null;
-    note.classList.add('on');
-    clearTimeout(timer);
-    timer = setTimeout(() => note.classList.remove('on'), 1400);
-  }, { passive: true });
-}
-
-function whenLeaflet() {
-  return new Promise(resolve => {
-    const check = () => (window.L ? resolve() : setTimeout(check, 60));
-    check();
-  });
-}
-
 /* ------------------------------------------------------------------ */
+
+/* Google lets us keep its coordinates (and the address it gave) for 30 days,
+   and its place IDs indefinitely. So a café saved from a Google result keeps
+   its place_id, and its location is re-fetched once it's 25 days old. An
+   address you've edited is yours and is left alone. If Google no longer
+   knows the place and the coordinates are past 30 days, they're dropped
+   (the café stays, without a pin). Only your own cafés; at most 25 a visit. */
+const GEO_REFRESH_DAYS = 25, GEO_MAX_DAYS = 30;
+let refreshing = false;
+
+async function refreshGoogleCafes(cafes) {
+  if (refreshing) return false;
+  const age = (c) => (Date.now() - Date.parse(c.geo_at || 0)) / 864e5;
+  const stale = cafes.filter(c => c.place_id && !isForeign(c) && !(age(c) < GEO_REFRESH_DAYS)).slice(0, 25);
+  if (!stale.length) return false;
+  refreshing = true;
+  try {
+    const found = await googleDetails(stale.map(c => c.place_id));
+    if (!found) return false;   // Google unavailable: try again next visit
+    let changed = false;
+    for (const c of stale) {
+      const g = found[c.place_id];
+      if (g && g.missing) {
+        if (age(c) > GEO_MAX_DAYS) {
+          c.lat = null; c.lng = null; delete c.place_id; delete c.geo_at;
+          await saveCafe(c); changed = true;
+        }
+        continue;
+      }
+      if (!g) continue;
+      const addressWasGoogles = c.google_address && c.address === c.google_address;
+      c.lat = g.lat; c.lng = g.lng;
+      c.place_id = g.id || c.place_id;
+      c.geo_at = new Date().toISOString();
+      if (addressWasGoogles && g.address) { c.address = g.address; c.google_address = g.address; }
+      await saveCafe(c);
+      changed = true;
+    }
+    return changed;
+  } catch {
+    return false;
+  } finally {
+    refreshing = false;
+  }
+}
 
 /** Place search results, with the ones you've already rated marked. */
 function showNearbySheet(found, cafes, onDone, opts = {}) {
@@ -542,7 +535,8 @@ function showNearbySheet(found, cafes, onDone, opts = {}) {
       <div class="hint" style="margin:-6px 0 14px">${esc(hint)}</div>
       <div data-rows></div>
       ${found.some(c => c.source === 'google')
-        ? '<div class="hint" style="margin-top:12px;text-align:center">Results from Google</div>' : ''}
+        ? '<div class="hint" style="margin-top:12px;text-align:center">Results from Google</div>'
+        : '<div class="hint" style="margin-top:12px;text-align:center">© OpenStreetMap contributors</div>'}
     </div>`);
 
     node.querySelector('[data-rows]').innerHTML = found.map((c, i) => {
@@ -568,7 +562,10 @@ function showNearbySheet(found, cafes, onDone, opts = {}) {
       const mine = already(c);
       close();
       if (mine) { location.hash = `#/cafe/${mine.id}`; return; }
-      addCafeSheet({ name: c.name, address: c.address, lat: c.lat, lng: c.lng }, cafes, onDone);
+      addCafeSheet({
+        name: c.name, address: c.address, lat: c.lat, lng: c.lng,
+        ...(c.source === 'google' && c.place_id ? { place_id: c.place_id } : {}),
+      }, cafes, onDone);
     });
 
     return node;
@@ -577,6 +574,9 @@ function showNearbySheet(found, cafes, onDone, opts = {}) {
 
 export function addCafeSheet(seed, cafes, onDone) {
   const cafe = { ...blankCafe(), ...(seed || {}) };
+  /* From a Google result: remember what Google said, so a later refresh can
+     tell whether the address is still Google's or one you typed. */
+  const googleAddress = cafe.place_id ? (cafe.address || '') : null;
   let rating = 0;
 
   return sheet('Add a café', (close) => {
@@ -670,9 +670,10 @@ export function addCafeSheet(seed, cafes, onDone) {
         cafe.lat = parseFloat(hit.lat);
         cafe.lng = parseFloat(hit.lon);
         cafe.address = hit.display_name;
+        delete cafe.place_id;   // located from OpenStreetMap now, not Google
         node.querySelector('[data-a]').value = hit.display_name;
         geoHint.textContent = `Found: ${cafe.lat.toFixed(4)}, ${cafe.lng.toFixed(4)}`;
-        if (mapRef) mapRef.setView([cafe.lat, cafe.lng], 16);
+        if (mapRef) { mapRef.setCenter({ lat: cafe.lat, lng: cafe.lng }); mapRef.setZoom(16); }
       } catch {
         geoHint.textContent = 'Lookup failed — check your connection, or tap the map.';
       } finally {
@@ -685,6 +686,10 @@ export function addCafeSheet(seed, cafes, onDone) {
       cafe.address = node.querySelector('[data-a]').value.trim();
       cafe.notes = node.querySelector('[data-notes]').value;
       cafe.rating = wantEl.checked ? 0 : rating;
+      if (cafe.place_id) {
+        cafe.geo_at = new Date().toISOString();          // when Google's coordinates were fetched
+        cafe.google_address = cafe.address === googleAddress ? googleAddress : '';
+      }
       // no visit date is what marks it as somewhere you still mean to go
       cafe.visited_on = wantEl.checked ? '' : (cafe.visited_on || new Date().toISOString().slice(0, 10));
       if (!cafe.name) { toast('Give the café a name'); return; }

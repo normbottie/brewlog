@@ -270,7 +270,7 @@ if ('serviceWorker' in navigator) {
     const t = e.target;
     // never fight the map, sheets, sliders, or a scrolled page
     const excluded = typeof t.closest === 'function' &&
-      t.closest('#map, .leaflet-container, .sheet-backdrop, input[type="range"], textarea');
+      t.closest('#map, .sheet-backdrop, input[type="range"], textarea');
     y0 = (window.scrollY <= 0 && !excluded) ? e.touches[0].clientY : -1;
   }, { passive: true });
 
