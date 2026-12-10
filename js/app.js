@@ -226,10 +226,23 @@ if ('serviceWorker' in navigator) {
    against a stale viewport on the first paint, leaving the tab bar
    floating above the bottom edge until something forces a relayout
    (navigating fixes it, which is the tell). Jiggle the scroll position
-   and reflow the bar a few times after launch, and again whenever the
-   visual viewport changes. */
+   and reflow the bar a few times after launch and on orientation changes,
+   and reflow the bar (only) whenever the visual viewport changes.
+
+   Installed app only, and never while a finger is down: in a Safari tab
+   the toolbar shrinking and growing as you scroll resizes the visual
+   viewport, and the scroll nudge yanked the page back to the top mid-scroll
+   (the header "jumped"). */
 (function () {
-  const settle = () => {
+  const installed = navigator.standalone === true ||
+    window.matchMedia?.('(display-mode: standalone)').matches;
+  if (!installed) return;
+  let touching = false;
+  document.addEventListener('touchstart', () => { touching = true; }, { passive: true });
+  document.addEventListener('touchend', () => { touching = false; }, { passive: true });
+  document.addEventListener('touchcancel', () => { touching = false; }, { passive: true });
+
+  const reflowBar = () => {
     const tb = document.getElementById('tabbar');
     if (tb) {
       const prev = tb.style.bottom;
@@ -237,8 +250,11 @@ if ('serviceWorker' in navigator) {
       void tb.offsetHeight;          // force layout
       tb.style.bottom = prev;
     }
+  };
+  const settle = () => {
+    reflowBar();
     // a scroll nudge is what actually makes iOS recompute the viewport
-    if (window.scrollY === 0) {
+    if (!touching && window.scrollY === 0) {
       window.scrollTo(0, 1);
       window.scrollTo(0, 0);
     }
@@ -247,7 +263,7 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('pageshow', () => setTimeout(settle, 80));
   window.addEventListener('orientationchange', () => setTimeout(settle, 120));
   if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', () => setTimeout(settle, 60));
+    window.visualViewport.addEventListener('resize', () => setTimeout(reflowBar, 60));
   }
 })();
 

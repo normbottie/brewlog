@@ -360,6 +360,12 @@ select {
   justify-content: flex-start;
 }
 .bean-card:active { transform: scale(.972); }
+/* On touch screens a scroll starts with a touch, which also triggers :active,
+   so cards and rows shrank under your finger as you scrolled. Hold the press
+   effect back a beat: a scroll cancels :active before it shows, a tap doesn't. */
+@media (hover: none) {
+  .bean-card:active, .cafe-row:active, a.cafe-row:active { transition-delay: .09s; }
+}
 .bean-card .shot {
   aspect-ratio: 4 / 5;
   width: 100%;
