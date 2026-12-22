@@ -562,6 +562,113 @@ async function handlePlaces(req, res, me) {
   throw new HttpError(400, 'mode must be nearby, text or details');
 }
 
+/* ---------------------------------------------- internal service API -- */
+
+/* For the Bianca espresso app on the same server: it lists one person's
+   beans and logs each shot as a brew. A second listener on INTERNAL_PORT,
+   which nginx never proxies (it forwards only to :8080), published on the
+   host's 127.0.0.1 only. A shared secret (BIANCA_SERVICE_TOKEN in .env)
+   authenticates it; with no secret set, the listener doesn't start. Rows go
+   through upsertRows, so stamp() orders them and phones pull them on sync.
+     GET  /internal/v1/beans    -> [{ id, name, roaster, last_used }] newest use first
+     POST /internal/v1/brews    { id, bean_id, brewed_on, method, grind, recipe, verdict, notes, deleted }
+                                 creates or updates (only the fields sent change) */
+const INTERNAL_PORT = Number(process.env.INTERNAL_PORT || 8092);
+const SERVICE_TOKEN = process.env.BIANCA_SERVICE_TOKEN || '';
+const SERVICE_EMAIL = (process.env.BIANCA_SERVICE_EMAIL || ADMIN_EMAIL).trim().toLowerCase();
+const BREW_FIELDS = ['bean_id', 'brewed_on', 'method', 'grind', 'recipe', 'verdict', 'notes', 'deleted'];
+const VERDICTS = new Set(['up', 'neutral', 'down', null]);
+
+function tokenOK(req) {
+  const m = /^Bearer (.+)$/.exec(req.headers.authorization || '');
+  if (!SERVICE_TOKEN || !m) return false;
+  const h = (s) => crypto.createHash('sha256').update(s).digest();
+  return crypto.timingSafeEqual(h(m[1]), h(SERVICE_TOKEN));
+}
+
+/** The service's user, never created here: it must have signed in to Brewlog once. */
+function serviceUser() {
+  if (!SERVICE_EMAIL) throw new HttpError(503, 'No BIANCA_SERVICE_EMAIL or ADMIN_EMAIL set', 'no_user');
+  if (!db.prepare('select 1 from users where email = ?').get(SERVICE_EMAIL)) {
+    throw new HttpError(503, 'That Brewlog account has not signed in yet', 'no_user');
+  }
+  return { ...userFor(SERVICE_EMAIL), admin: false };
+}
+
+function ownRows(me, table) {
+  return db.prepare('select data from rows where tbl = ? and user_id = ?').all(table, me.id)
+    .map(r => JSON.parse(r.data));
+}
+
+export function serviceBeans(me) {
+  const used = new Map();
+  for (const b of ownRows(me, 'brews')) {
+    if (b.deleted || !b.bean_id) continue;
+    const t = String(b.brewed_on || '') + '|' + String(b.updated_at || '');
+    if (t > (used.get(b.bean_id) || '')) used.set(b.bean_id, t);
+  }
+  return ownRows(me, 'beans')
+    .filter(b => !b.deleted)
+    .map(b => ({
+      id: b.id, name: String(b.name || ''), roaster: String(b.roaster || ''),
+      last_used: used.get(b.id)?.split('|')[0] || null,
+      _k: used.get(b.id) || '', _c: String(b.created_at || ''),
+    }))
+    .sort((a, b) => b._k.localeCompare(a._k) || b._c.localeCompare(a._c))
+    .map(({ _k, _c, ...b }) => b);
+}
+
+export function serviceSaveBrew(me, body) {
+  if (!body || typeof body !== 'object' || !ID_RE.test(String(body.id || ''))) {
+    throw new HttpError(400, 'A brew needs a valid id');
+  }
+  const existing = db.prepare('select user_id, data from rows where tbl = ? and id = ?').get('brews', body.id);
+  if (existing && existing.user_id !== me.id) throw new HttpError(403, 'Not your brew');
+  const row = { id: body.id };
+  for (const k of BREW_FIELDS) if (body[k] !== undefined) row[k] = body[k];
+  if ('verdict' in row && !VERDICTS.has(row.verdict)) throw new HttpError(400, 'verdict must be up, neutral, down or null');
+  if ('deleted' in row) row.deleted = !!row.deleted;
+  if ('brewed_on' in row && !/^\d{4}-\d{2}-\d{2}$/.test(String(row.brewed_on))) throw new HttpError(400, 'brewed_on must be YYYY-MM-DD');
+  for (const k of ['method', 'grind', 'recipe', 'notes']) {
+    if (k in row) row[k] = String(row[k] ?? '').slice(0, k === 'notes' ? 4000 : 200);
+  }
+  const beanId = row.bean_id ?? (existing && JSON.parse(existing.data).bean_id);
+  const bean = beanId && db.prepare('select user_id, data from rows where tbl = ? and id = ?').get('beans', String(beanId));
+  if (!bean || bean.user_id !== me.id) throw new HttpError(400, 'Unknown bean');
+  if (!existing) {
+    // the same blank record the app makes (js/store.js blankBrew), so the brew opens normally on the phone
+    Object.assign(row, {
+      brewed_on: new Date().toISOString().slice(0, 10), method: '', grind: '', recipe: '',
+      verdict: null, notes: '', image_url: '', thumb_url: '', deleted: false,
+      ratings: { aromatics: 3, acidity: 3, sweetness: 3, aftertaste: 3, body: 3 },
+      source: 'bianca',
+      ...row,
+    });
+  }
+  upsertRows(me, 'brews', row);
+  return JSON.parse(db.prepare('select data from rows where tbl = ? and id = ?').get('brews', row.id).data);
+}
+
+async function routeInternal(req, res) {
+  const p = new URL(req.url, 'http://local').pathname;
+  if (!tokenOK(req)) throw new HttpError(401, 'Bad service token');
+  const me = serviceUser();
+  if (p === '/internal/v1/beans' && req.method === 'GET') return send(res, 200, serviceBeans(me));
+  if (p === '/internal/v1/brews' && req.method === 'POST') return send(res, 200, serviceSaveBrew(me, await readJSON(req)));
+  throw new HttpError(404, 'Not found');
+}
+
+export const internalServer = http.createServer(async (req, res) => {
+  try {
+    await routeInternal(req, res);
+  } catch (err) {
+    const status = err instanceof HttpError ? err.status : 500;
+    if (status >= 500) console.error('[internal]', req.method, req.url.split('?')[0], err);
+    if (!res.headersSent) send(res, status, { code: err.code || String(status), message: status >= 500 && !err.code ? 'Server error' : err.message });
+    else res.destroy();
+  }
+});
+
 /* -------------------------------------------------------------- router -- */
 
 async function route(req, res) {
@@ -615,7 +722,10 @@ if (process.argv[1] && import.meta.url.endsWith(path.basename(process.argv[1])))
   server.listen(PORT, () => {
     console.log(`[api] listening on :${PORT}, data in ${DATA_DIR}, Access ${accessConfigured ? 'on' : 'NOT CONFIGURED (all requests refused)'}`);
   });
-  const stop = () => server.close(() => { db.close(); process.exit(0); });
+  if (SERVICE_TOKEN) {
+    internalServer.listen(INTERNAL_PORT, () => console.log(`[internal] service API on :${INTERNAL_PORT}`));
+  }
+  const stop = () => { internalServer.close(); server.close(() => { db.close(); process.exit(0); }); };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
 }

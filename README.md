@@ -160,3 +160,26 @@ node test/links.mjs      # bean-cafe links, roaster pages, the share card
 ```
 
 Output lands in `test/shots/`.
+
+`test/internal.mjs` checks the internal service API (no browser needed):
+
+```bash
+docker run --rm -v "$PWD":/w -w /w node:24-alpine node --test test/internal.mjs
+```
+
+## Internal service API (Bianca)
+
+The Bianca espresso app on the same server logs each shot as a brew. The API
+opens a second listener on `INTERNAL_PORT` (8092) only when
+`BIANCA_SERVICE_TOKEN` is set; nginx never proxies it, and the compose file
+publishes it on the host's `127.0.0.1` only. Calls carry
+`Authorization: Bearer <token>` and act as one account,
+`BIANCA_SERVICE_EMAIL` (default `ADMIN_EMAIL`), which must have signed in once.
+
+- `GET /internal/v1/beans`: that account's beans that aren't deleted, most
+  recently brewed first: `[{ id, name, roaster, last_used }]`.
+- `POST /internal/v1/brews`: create or update a brew by `id`. Only `bean_id`,
+  `brewed_on`, `method`, `grind`, `recipe`, `verdict`, `notes`, `deleted` are
+  taken, and only the fields sent change, so edits made on a phone survive. A
+  new brew gets the app's blank fields and `source: "bianca"`. Rows go through
+  the same `stamp()` path as the app's own, so phones pull them on sync.
