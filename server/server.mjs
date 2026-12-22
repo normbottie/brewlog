@@ -576,7 +576,38 @@ async function handlePlaces(req, res, me) {
 const INTERNAL_PORT = Number(process.env.INTERNAL_PORT || 8092);
 const SERVICE_TOKEN = process.env.BIANCA_SERVICE_TOKEN || '';
 const SERVICE_EMAIL = (process.env.BIANCA_SERVICE_EMAIL || ADMIN_EMAIL).trim().toLowerCase();
-const BREW_FIELDS = ['bean_id', 'brewed_on', 'method', 'grind', 'recipe', 'verdict', 'notes', 'deleted'];
+const BREW_FIELDS = ['bean_id', 'brewed_on', 'method', 'grind', 'recipe', 'verdict', 'notes', 'deleted', 'shot'];
+const SHOT_SERIES = ['t', 'p', 'w', 'f'];   // seconds, pressure (bar), weight (g), flow (g/s)
+const SHOT_MAX_POINTS = 600;
+
+/* The espresso machine's record of the pull, drawn as a graph on the brew page:
+   { seconds, yield_g, dose_g, peak_bar, url, t: [...], p: [...], w: [...], f: [...] }.
+   Numbers or null only, every series as long as t, and the link must be http(s). null clears it. */
+function cleanShot(v) {
+  if (v === null) return null;
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new HttpError(400, 'shot must be an object or null');
+  const num = (x) => (x === null || x === undefined) ? null
+    : (typeof x === 'number' && Number.isFinite(x) ? Math.round(x * 100) / 100 : NaN);
+  const out = {};
+  for (const k of ['seconds', 'yield_g', 'dose_g', 'peak_bar']) {
+    out[k] = num(v[k]);
+    if (Number.isNaN(out[k])) throw new HttpError(400, `shot.${k} must be a number or null`);
+  }
+  if (v.url != null) {
+    const u = String(v.url);
+    if (u.length > 300 || !/^https?:\/\/[^\s"'<>]+$/.test(u)) throw new HttpError(400, 'shot.url must be an http(s) link');
+    out.url = u;
+  }
+  const t = Array.isArray(v.t) ? v.t : [];
+  if (t.length > SHOT_MAX_POINTS) throw new HttpError(400, `shot has more than ${SHOT_MAX_POINTS} points`);
+  for (const k of SHOT_SERIES) {
+    if (v[k] == null) continue;
+    if (!Array.isArray(v[k]) || v[k].length !== t.length) throw new HttpError(400, `shot.${k} must be a list as long as shot.t`);
+    out[k] = v[k].map(num);
+    if (out[k].some(Number.isNaN) || (k === 't' && out[k].some(x => x === null))) throw new HttpError(400, `shot.${k} must hold numbers`);
+  }
+  return out;
+}
 const VERDICTS = new Set(['up', 'neutral', 'down', null]);
 
 function tokenOK(req) {
@@ -610,7 +641,7 @@ export function serviceBeans(me) {
   return ownRows(me, 'beans')
     .filter(b => !b.deleted)
     .map(b => ({
-      id: b.id, name: String(b.name || ''), roaster: String(b.roaster || ''),
+      id: b.id, name: String(b.name || ''), roaster: String(b.roaster || ''), source: b.source || null,
       last_used: used.get(b.id)?.split('|')[0] || null,
       _k: used.get(b.id) || '', _c: String(b.created_at || ''),
     }))
@@ -632,6 +663,7 @@ export function serviceSaveBrew(me, body) {
   for (const k of ['method', 'grind', 'recipe', 'notes']) {
     if (k in row) row[k] = String(row[k] ?? '').slice(0, k === 'notes' ? 4000 : 200);
   }
+  if ('shot' in row) row.shot = cleanShot(row.shot);
   const beanId = row.bean_id ?? (existing && JSON.parse(existing.data).bean_id);
   const bean = beanId && db.prepare('select user_id, data from rows where tbl = ? and id = ?').get('beans', String(beanId));
   if (!bean || bean.user_id !== me.id) throw new HttpError(400, 'Unknown bean');
@@ -649,11 +681,52 @@ export function serviceSaveBrew(me, body) {
   return JSON.parse(db.prepare('select data from rows where tbl = ? and id = ?').get('brews', row.id).data);
 }
 
+/* A bag made from the machine ("NEW BEAN": a bag not in Brewlog yet; the details are filled in on the phone).
+   { id, name } creates or renames it; { id, deleted: true } removes it, but only a bag Bianca made, and only
+   once no brew is left on it (Bianca moves its shots to the real bag first). */
+export function serviceSaveBean(me, body) {
+  if (!body || typeof body !== 'object' || !ID_RE.test(String(body.id || ''))) {
+    throw new HttpError(400, 'A bean needs a valid id');
+  }
+  const existing = db.prepare('select user_id, data from rows where tbl = ? and id = ?').get('beans', body.id);
+  if (existing && existing.user_id !== me.id) throw new HttpError(403, 'Not your bean');
+  const cur = existing ? JSON.parse(existing.data) : null;
+  const row = { id: body.id };
+  if (body.name !== undefined) {
+    row.name = String(body.name ?? '').trim().slice(0, 120);
+    if (!row.name) throw new HttpError(400, 'A bean needs a name');
+  }
+  if (body.deleted !== undefined) {
+    row.deleted = !!body.deleted;
+    if (row.deleted) {
+      if (!cur) throw new HttpError(404, 'No such bean');
+      if (cur.source !== 'bianca') throw new HttpError(403, 'Only a bean made from the machine can be removed here');
+      if (ownRows(me, 'brews').some(b => b.bean_id === body.id && !b.deleted)) {
+        throw new HttpError(409, 'That bean still has brews', 'has_brews');
+      }
+    }
+  }
+  if (!cur) {
+    if (!row.name) throw new HttpError(400, 'A bean needs a name');
+    const t = new Date().toISOString();
+    // the app's blank bag (js/store.js blankBean), marked as made by Bianca
+    Object.assign(row, {
+      roaster: '', origin: '', region: '', process: '', varietal: '', roast_level: '', roast_date: '',
+      price: '', weight_g: '', cafe_id: '', flavor_notes: [], image_url: '', created_at: t,
+      deleted: false, source: 'bianca', ...row,
+    });
+  }
+  upsertRows(me, 'beans', row);
+  const b = JSON.parse(db.prepare('select data from rows where tbl = ? and id = ?').get('beans', row.id).data);
+  return { id: b.id, name: String(b.name || ''), roaster: String(b.roaster || ''), source: b.source || null, deleted: !!b.deleted };
+}
+
 async function routeInternal(req, res) {
   const p = new URL(req.url, 'http://local').pathname;
   if (!tokenOK(req)) throw new HttpError(401, 'Bad service token');
   const me = serviceUser();
   if (p === '/internal/v1/beans' && req.method === 'GET') return send(res, 200, serviceBeans(me));
+  if (p === '/internal/v1/beans' && req.method === 'POST') return send(res, 200, serviceSaveBean(me, await readJSON(req)));
   if (p === '/internal/v1/brews' && req.method === 'POST') return send(res, 200, serviceSaveBrew(me, await readJSON(req)));
   throw new HttpError(404, 'Not found');
 }

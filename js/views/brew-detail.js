@@ -7,6 +7,7 @@ import {
 } from '../store.js';
 import { h, esc, icon, fmtDate, ownerBadge, goReplace } from '../ui.js';
 import { brewSheet, thumbIcon } from './brew-sheet.js';
+import { shotChart } from './shot-chart.js';
 
 export async function render(root, id) {
   const brew = await getBrew(id);
@@ -33,6 +34,10 @@ export async function render(root, id) {
     ['Grind', brew.grind],
     ['Recipe', brew.recipe],
   ].filter(([, v]) => v);
+
+  // an espresso pulled on Bianca carries its graph and a link back to the shot there
+  const chart = shotChart(brew.shot);
+  const shotURL = /^https?:\/\//.test(brew.shot?.url || '') ? brew.shot.url : '';
 
   const view = h(`<div>
     <div class="topbar">
@@ -75,6 +80,11 @@ export async function render(root, id) {
       ${kv.length ? `<h2 class="section">The pull</h2>
         <div class="kv">${kv.map(([k, v]) =>
           `<div><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join('')}</div>` : ''}
+
+      ${chart || shotURL ? `<h2 class="section">The shot</h2>
+        <div class="glass card-pad shot-card">${chart}
+          ${shotURL ? `<a class="shot-link" href="${esc(shotURL)}" target="_blank" rel="noopener">Open this shot in Bianca ${icon('back')}</a>` : ''}
+        </div>` : ''}
 
       ${brew.notes ? `<h2 class="section">Note</h2>
         <div class="glass card-pad"><div class="notes-body">${esc(brew.notes)}</div></div>` : ''}

@@ -1495,3 +1495,20 @@ body.sheet-open #tabbar { visibility: hidden; }
   box-shadow: 0 2px 9px rgba(0, 0, 0, .55);
   cursor: ew-resize;
 }
+
+/* The espresso machine's graph on a brew (js/views/shot-chart.js) */
+.shot-card { padding-bottom: 12px; }
+.shot-chart { display: block; width: 100%; height: auto; }
+.shot-chart .sc-grid { stroke: rgba(255, 234, 210, .08); stroke-width: 1; }
+.shot-chart .sc-tick { fill: var(--text-faint); font-size: 9.5px; }
+.shot-chart .sc-line { fill: none; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.shot-chart .sc-line.sc-p { stroke: var(--tan-bright); }
+.shot-chart .sc-line.sc-w { stroke: #8EC3E6; stroke-dasharray: 5 3.5; }
+.shot-chart .sc-lbl { font-size: 10.5px; font-weight: 640; }
+.shot-chart .sc-lbl.sc-p { fill: var(--tan-bright); }
+.shot-chart .sc-lbl.sc-w { fill: #8EC3E6; }
+.sc-key { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; margin-top: 6px; color: var(--text-muted); }
+.sc-key .sc-p { color: var(--tan-bright); }
+.sc-key .sc-w { color: #8EC3E6; }
+.shot-link { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; color: var(--tan-bright); font-weight: 600; font-size: 14px; text-decoration: none; }
+.shot-link svg { width: 15px; height: 15px; transform: rotate(180deg); }

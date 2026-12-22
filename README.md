@@ -177,9 +177,21 @@ publishes it on the host's `127.0.0.1` only. Calls carry
 `BIANCA_SERVICE_EMAIL` (default `ADMIN_EMAIL`), which must have signed in once.
 
 - `GET /internal/v1/beans`: that account's beans that aren't deleted, most
-  recently brewed first: `[{ id, name, roaster, last_used }]`.
+  recently brewed first: `[{ id, name, roaster, source, last_used }]`.
+- `POST /internal/v1/beans`: a bag made from the machine (Bianca's NEW BEAN,
+  for a bag not logged yet; the details are filled in on the phone).
+  `{ id, name }` creates or renames it, with the app's blank fields and
+  `source: "bianca"`. `{ id, deleted: true }` removes it, but only a bag Bianca
+  made, and only once it has no brews left (409 `has_brews`): Bianca moves its
+  shots to the real bag first.
 - `POST /internal/v1/brews`: create or update a brew by `id`. Only `bean_id`,
-  `brewed_on`, `method`, `grind`, `recipe`, `verdict`, `notes`, `deleted` are
-  taken, and only the fields sent change, so edits made on a phone survive. A
+  `brewed_on`, `method`, `grind`, `recipe`, `verdict`, `notes`, `deleted`,
+  `shot` are taken, and only the fields sent change, so edits made on a phone survive. A
   new brew gets the app's blank fields and `source: "bianca"`. Rows go through
   the same `stamp()` path as the app's own, so phones pull them on sync.
+  `shot` is the machine's record of the pull, drawn as a graph on the brew page
+  (`js/views/shot-chart.js`) with a link back to the shot in Bianca:
+  `{ seconds, yield_g, dose_g, peak_bar, url, t, p, w, f }`, where `t` is
+  seconds and `p` / `w` / `f` are pressure (bar), weight (g) and flow (g/s),
+  numbers or null, each as long as `t` (600 points at most). `url` must be
+  http(s). The phone keeps the field through its own edits and sync.

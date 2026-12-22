@@ -60,7 +60,7 @@ test('lists only my live beans, most recently used first, then newest', async ()
   const r = await call('GET', '/internal/v1/beans');
   assert.equal(r.status, 200);
   assert.deepEqual(r.body.map(b => b.id), ['bean-used', 'bean-old', 'bean-new']);
-  assert.deepEqual(r.body[0], { id: 'bean-used', name: 'Used Colombia', roaster: 'Sey', last_used: '2026-12-15' });
+  assert.deepEqual(r.body[0], { id: 'bean-used', name: 'Used Colombia', roaster: 'Sey', source: null, last_used: '2026-12-15' });
   assert.equal(r.body[2].last_used, null);
 });
 
@@ -123,4 +123,48 @@ test('can mark a brew deleted', async () => {
 
 test('unknown paths are 404', async () => {
   assert.equal((await call('GET', '/rest/v1/beans')).status, 404);
+});
+
+test('a brew can carry the shot graph; bad graphs are refused', async () => {
+  const shot = { seconds: 28.04, yield_g: 36.2, dose_g: 19, peak_bar: 9.1, url: 'https://bianca.example/#shot-7',
+    t: [0, 0.5, 1], p: [0, 4.2, 9.1], w: [0, null, 1.2], f: [0, 0.4, 1.1] };
+  let r = await call('POST', '/internal/v1/brews', { id: 'brew-shot', bean_id: 'bean-new', shot });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.shot, { ...shot, seconds: 28.04 });
+  // a later edit without shot keeps it
+  r = await call('POST', '/internal/v1/brews', { id: 'brew-shot', verdict: 'up' });
+  assert.equal(brewRow('brew-shot').shot.peak_bar, 9.1);
+  for (const bad of [
+    { ...shot, url: 'javascript:alert(1)' },
+    { ...shot, p: [1, 2] },
+    { ...shot, w: [0, 'x', 1] },
+    { ...shot, t: [0, null, 1] },
+    { ...shot, seconds: 'long' },
+    { ...shot, t: Array(601).fill(0), p: null, w: null, f: null },
+    [1, 2],
+  ]) assert.equal((await call('POST', '/internal/v1/brews', { id: 'brew-shot', shot: bad })).status, 400, JSON.stringify(bad).slice(0, 60));
+  r = await call('POST', '/internal/v1/brews', { id: 'brew-shot', shot: null });
+  assert.equal(r.body.shot, null);
+});
+
+test('Bianca can make a placeholder bean, rename it, and remove it once empty', async () => {
+  let r = await call('POST', '/internal/v1/beans', { id: 'bean-ph', name: 'New bean · Dec 21' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { id: 'bean-ph', name: 'New bean · Dec 21', roaster: '', source: 'bianca', deleted: false });
+  const row = JSON.parse(db.prepare(`select data from rows where tbl = 'beans' and id = 'bean-ph'`).get().data);
+  assert.equal(row.user_id, NORM); assert.deepEqual(row.flavor_notes, []); assert.ok(row.created_at);
+  assert.ok((await call('GET', '/internal/v1/beans')).body.some(b => b.id === 'bean-ph' && b.source === 'bianca'));
+  assert.equal((await call('POST', '/internal/v1/beans', { id: 'bean-ph', name: '  ' })).status, 400);
+  assert.equal((await call('POST', '/internal/v1/beans', { id: 'bean-ph2' })).status, 400);
+  assert.equal((await call('POST', '/internal/v1/beans', { id: 'bean-theirs', name: 'x' })).status, 403);
+  // a bag made on the phone can't be removed from here
+  assert.equal((await call('POST', '/internal/v1/beans', { id: 'bean-old', deleted: true })).status, 403);
+  // not while it has brews
+  await call('POST', '/internal/v1/brews', { id: 'brew-ph', bean_id: 'bean-ph' });
+  r = await call('POST', '/internal/v1/beans', { id: 'bean-ph', deleted: true });
+  assert.equal(r.status, 409); assert.equal(r.body.code, 'has_brews');
+  await call('POST', '/internal/v1/brews', { id: 'brew-ph', bean_id: 'bean-new' });  // moved to the real bag
+  r = await call('POST', '/internal/v1/beans', { id: 'bean-ph', deleted: true });
+  assert.equal(r.status, 200); assert.equal(r.body.deleted, true);
+  assert.ok(!(await call('GET', '/internal/v1/beans')).body.some(b => b.id === 'bean-ph'));
 });
