@@ -31,6 +31,9 @@ Self-hosted at **https://brewlog.norm.network** on the home server
 (`/opt/apps/brewlog` there): nginx serves this folder, and `server/` is the API.
 The server pulls `main` from GitHub every 5 minutes, so pushing is deploying.
 Changes under `server/` rebuild the API container automatically.
+Open apps launch from the service worker's cache and fetch the new version in
+the background; when it differs they show **Brewlog updated · Reload** (or pull
+to refresh).
 
 The old GitHub Pages copy (normbottie.github.io/brewlog) is frozen at the last
 Supabase version. It is only useful for exporting a backup from a device that
