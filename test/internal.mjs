@@ -60,7 +60,7 @@ test('lists only my live beans, most recently used first, then newest', async ()
   const r = await call('GET', '/internal/v1/beans');
   assert.equal(r.status, 200);
   assert.deepEqual(r.body.map(b => b.id), ['bean-used', 'bean-old', 'bean-new']);
-  assert.deepEqual(r.body[0], { id: 'bean-used', name: 'Used Colombia', roaster: 'Sey', source: null, last_used: '2026-12-15' });
+  assert.deepEqual(r.body[0], { id: 'bean-used', name: 'Used Colombia', roaster: 'Sey', source: null, last_used: '2026-12-15', created_at: '2026-09-01T00:00:00Z' });
   assert.equal(r.body[2].last_used, null);
 });
 

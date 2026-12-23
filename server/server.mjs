@@ -642,7 +642,7 @@ export function serviceBeans(me) {
     .filter(b => !b.deleted)
     .map(b => ({
       id: b.id, name: String(b.name || ''), roaster: String(b.roaster || ''), source: b.source || null,
-      last_used: used.get(b.id)?.split('|')[0] || null,
+      last_used: used.get(b.id)?.split('|')[0] || null, created_at: b.created_at || null,
       _k: used.get(b.id) || '', _c: String(b.created_at || ''),
     }))
     .sort((a, b) => b._k.localeCompare(a._k) || b._c.localeCompare(a._c))

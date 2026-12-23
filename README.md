@@ -177,7 +177,7 @@ publishes it on the host's `127.0.0.1` only. Calls carry
 `BIANCA_SERVICE_EMAIL` (default `ADMIN_EMAIL`), which must have signed in once.
 
 - `GET /internal/v1/beans`: that account's beans that aren't deleted, most
-  recently brewed first: `[{ id, name, roaster, source, last_used }]`.
+  recently brewed first: `[{ id, name, roaster, source, last_used, created_at }]`.
 - `POST /internal/v1/beans`: a bag made from the machine (Bianca's NEW BEAN,
   for a bag not logged yet; the details are filled in on the phone).
   `{ id, name }` creates or renames it, with the app's blank fields and
