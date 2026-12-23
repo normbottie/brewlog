@@ -47,7 +47,7 @@ export async function render(root) {
   const cafes = await listCafes();
 
   const view = h(`<div>
-    <div class="topbar"><div><h1>Settings</h1><div class="sub">Sync, rendering, backup</div></div></div>
+    <div class="topbar"><div><h1>Settings</h1><div class="sub">${admin ? 'Sync, rendering, backup' : 'Account and sync'}</div></div></div>
     <div class="view">
 
       <details class="fold" open data-fold="account">
@@ -131,14 +131,15 @@ export async function render(root) {
           <span style="font-size:14px;color:var(--text-muted)" data-sync-msg>${esc(syncState.message)}</span>
         </div>
         <div class="hint" data-sync-when style="margin-bottom:14px"></div>
-        <div class="hint" style="margin-bottom:13px">
+        ${admin ? `<div class="hint" style="margin-bottom:13px">
           Your log syncs to the Brewlog server at <code>${esc(location.host)}</code>.
-        </div>
+        </div>` : ''}
         <button class="btn-primary btn-block" data-sync-now>Sync now</button>
         <div class="hint" data-sbstatus style="margin-top:10px"></div>
       </div>
       </details>
 
+      ${admin ? `
       <details class="fold" data-fold="render">
         <summary>
           <span>Bag photo rendering</span>
@@ -189,6 +190,8 @@ export async function render(root) {
       </div>
       </details>
 
+      ` : ''}
+
       <details class="fold" open data-fold="yourdata">
       <summary><span>Your data</span></summary>
       <div class="glass card-pad">
@@ -202,13 +205,13 @@ export async function render(root) {
         </div>
         <div class="stack">
           <button class="btn-block" data-export>Export backup (.json)</button>
-          <button class="btn-block" data-import>Import backup</button>
-          <button class="btn-block" data-seed>Load sample data</button>
+          ${admin ? `<button class="btn-block" data-import>Import backup</button>
+          <button class="btn-block" data-seed>Load sample data</button>` : ''}
         </div>
         <div class="hint" style="margin-top:10px">
           The backup carries every photo inside it — bag shots, the originals kept for
           re-cropping, and your brew pictures — so it can take a moment and the file is
-          large. Importing merges by entry: anything newer here is left alone.
+          large.${admin ? ' Importing merges by entry: anything newer here is left alone.' : ''}
         </div>
         <input type="file" accept="application/json,.json" hidden data-importfile>
       </div>
@@ -351,7 +354,7 @@ export async function render(root) {
   };
 
   /* --- image api --- */
-  view.querySelector('[data-save-img]').onclick = () => {
+  view.querySelector('[data-save-img]')?.addEventListener('click', () => {
     const prov = view.querySelector('[data-prov]').value;
     const key = view.querySelector('[data-imgkey]').value;
     const model = view.querySelector('[data-model]').value || PROVIDERS[prov].defaultModel;
@@ -359,14 +362,14 @@ export async function render(root) {
     setImageAPIConfig(prov, key, model);
     markSettingsDirty();   // carried to your other devices once signed in
     toast('Key saved — “AI studio” now appears when you add a bag');
-  };
+  });
   view.querySelector('[data-clear-img]')?.addEventListener('click', () => {
     clearImageAPIConfig();
     markSettingsDirty();
     toast('Key removed');
     location.reload();
   });
-  view.querySelector('[data-prov]').addEventListener('change', (e) => {
+  view.querySelector('[data-prov]')?.addEventListener('change', (e) => {
     const p = PROVIDERS[e.target.value];
     view.querySelector('[data-model]').value = p.defaultModel;
     view.querySelector('#s-models').innerHTML =
@@ -403,7 +406,7 @@ export async function render(root) {
   };
 
   const importFile = view.querySelector('[data-importfile]');
-  view.querySelector('[data-import]').onclick = () => importFile.click();
+  view.querySelector('[data-import]')?.addEventListener('click', () => importFile.click());
   importFile.onchange = async () => {
     const f = importFile.files?.[0];
     if (!f) return;
@@ -436,7 +439,7 @@ export async function render(root) {
       importFile.value = '';
     }
   };
-  view.querySelector('[data-seed]').onclick = async (e) => {
+  view.querySelector('[data-seed]')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Building…';
     try {
@@ -447,7 +450,7 @@ export async function render(root) {
       toast(err.message || 'Could not load samples');
       btn.disabled = false; btn.textContent = 'Load sample data';
     }
-  };
+  });
 
   root.appendChild(view);
 

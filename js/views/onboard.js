@@ -107,7 +107,7 @@ export function render(root) {
               : 'You can leave this off and turn it on any time.'}
           </div>
         </div>
-        <input type="checkbox" data-share>
+        <input type="checkbox" data-share ${myProfile()?.share_log ? 'checked' : ''}>
         <span class="switch"></span>
       </label>
 

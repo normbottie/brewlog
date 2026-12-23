@@ -626,22 +626,43 @@ async function pullProfiles() {
 
 /* A new account has no profile row, so it has no name to put on shared
    entries and has never been asked whether it wants to share at all.
-   Answered once and remembered, so a later blank name doesn't re-prompt. */
+   Answered once and remembered; only an account still without a name is asked again. */
 let onboardingDone = false;
 
+const hasName = () => !!(myProfile()?.display_name || '').trim();
+
 export async function needsOnboarding() {
-  if (onboardingDone || !isSignedIn()) return false;
-  if (await metaGet('onboarded', false)) { onboardingDone = true; return false; }
+  if (!isSignedIn()) return false;
+  if (hasName()) {
+    if (!onboardingDone) await finishOnboarding();
+    return false;
+  }
+  /* Onboarded before but still nameless: accounts moved over from the old app
+     were created without a name on the server, while their devices remembered
+     the old app's "onboarded", so they were never asked and appeared to others
+     as "Unnamed member". Ask them, but only on the server's word: launch
+     doesn't wait for it, the background sync's profile pull re-routes here
+     (see nudgeNameless). */
+  if (onboardingDone || await metaGet('onboarded', false)) return profilesFresh;
 
   // Don't guess from an empty cache on a fresh device — ask the server first.
   if (!profilesFresh) await pullProfiles();
   if (!profilesFresh) return false;   // offline: never block on a form that can't submit
 
-  if ((myProfile()?.display_name || '').trim()) {
+  if (hasName()) {
     await finishOnboarding();
     return false;
   }
   return true;
+}
+
+/* After a sync's profile pull: a nameless account gets the name form once a
+   session (re-routing again would wipe what they are typing into it). */
+let nudgedNameless = false;
+function nudgeNameless() {
+  if (nudgedNameless || !isSignedIn() || hasName() || !profilesFresh) return;
+  nudgedNameless = true;
+  document.dispatchEvent(new CustomEvent('brewlog:data'));
 }
 
 export async function finishOnboarding() {
@@ -816,6 +837,7 @@ export async function sync() {
     /* Profiles first: who is sharing decides what the row pull can even
        see, so a stale roster makes the pull below fetch the wrong set. */
     await pullProfiles();
+    nudgeNameless();
 
     /* When someone turns sharing on, their existing rows become visible to
        us but their updated_at is older than our pull watermark — an
