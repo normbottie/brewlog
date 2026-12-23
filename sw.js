@@ -1,6 +1,6 @@
 /* Brewlog service worker — app shell cached. Google map tiles are never cached (Google's terms). */
 
-const VERSION = 'brewlog-v20';
+const VERSION = 'brewlog-v21';
 const SHELL = `${VERSION}-shell`;
 
 const SHELL_FILES = [
@@ -35,7 +35,6 @@ const SHELL_FILES = [
   './js/views/settings.js',
   './js/views/lock.js',
   './js/views/onboard.js',
-  './assets/style-reference.jpg',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-180.png',

@@ -27,6 +27,36 @@
 <meta name="apple-mobile-web-app-title" content="Brewlog">
 
 <link rel="stylesheet" href="./css/styles.css">
+<!-- Every module up front, in parallel. Without this the browser only finds an
+     import after its parent has arrived, so startup paid one network round
+     trip per level of the import tree (about six). Keep in step with sw.js. -->
+<link rel="modulepreload" href="./js/app.js">
+<link rel="modulepreload" href="./js/idb.js">
+<link rel="modulepreload" href="./js/search.js">
+<link rel="modulepreload" href="./js/store.js">
+<link rel="modulepreload" href="./js/supabase.js">
+<link rel="modulepreload" href="./js/imaging.js">
+<link rel="modulepreload" href="./js/radar.js">
+<link rel="modulepreload" href="./js/ui.js">
+<link rel="modulepreload" href="./js/seed.js">
+<link rel="modulepreload" href="./js/places.js">
+<link rel="modulepreload" href="./js/cluster.js">
+<link rel="modulepreload" href="./js/gmap.js">
+<link rel="modulepreload" href="./js/card.js">
+<link rel="modulepreload" href="./js/auth.js">
+<link rel="modulepreload" href="./js/config.js">
+<link rel="modulepreload" href="./js/views/beans.js">
+<link rel="modulepreload" href="./js/views/bean-detail.js">
+<link rel="modulepreload" href="./js/views/bean-edit.js">
+<link rel="modulepreload" href="./js/views/cafes.js">
+<link rel="modulepreload" href="./js/views/cafe-detail.js">
+<link rel="modulepreload" href="./js/views/brew-detail.js">
+<link rel="modulepreload" href="./js/views/brew-sheet.js">
+<link rel="modulepreload" href="./js/views/shot-chart.js">
+<link rel="modulepreload" href="./js/views/roaster.js">
+<link rel="modulepreload" href="./js/views/settings.js">
+<link rel="modulepreload" href="./js/views/lock.js">
+<link rel="modulepreload" href="./js/views/onboard.js">
 </head>
 <body>
 

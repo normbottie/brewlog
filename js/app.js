@@ -325,11 +325,16 @@ if ('serviceWorker' in navigator) {
 /* The member list decides whether the Everyone toggle exists at all, so it
    has to be warm before the first render — otherwise the views conclude
    nobody is sharing and silently fall back to Mine. */
+/* "Who am I?" is a network round trip. With an identity cached from last time,
+   draw from it straight away and let the check finish in the background: if
+   the answer differs (signed out, another account), onAuthChange re-routes.
+   Only a device with no cached identity waits for the answer. */
+const whoAmI = captureSession()
+  .then(ok => { if (ok) toast('Signed in'); })
+  .catch(err => { toast(err.message || 'Sign-in failed', 6000); });
 Promise.all([
   loadCachedProfiles().catch(() => {}),
-  captureSession()
-    .then(ok => { if (ok) toast('Signed in'); })
-    .catch(err => { toast(err.message || 'Sign-in failed', 6000); }),
+  isSignedIn() ? null : whoAmI,
 ]).finally(() => {
   route();
   queueSync(1200);
