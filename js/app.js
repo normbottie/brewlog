@@ -215,7 +215,35 @@ setInterval(paintSync, 30000);
 
 /* ------------------------------------------------------------------ */
 
+/* The service worker serves the app from its cache and fetches a fresh copy
+   behind the scenes (see sw.js). When that copy differs, say so: the new
+   version is ready and a reload (tap, or pull to refresh) picks it up. */
+function showUpdated() {
+  if (document.getElementById('update-pill')) return;
+  const b = document.createElement('button');
+  b.id = 'update-pill';
+  b.type = 'button';
+  b.textContent = 'Brewlog updated · Reload';
+  b.addEventListener('click', () => location.reload());
+  document.body.appendChild(b);
+}
+
 if ('serviceWorker' in navigator) {
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data?.type === 'brewlog:updated') showUpdated();
+  });
+  // a new sw.js took over a page the old one served: that is an update too
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController) showUpdated();
+  });
+  /* The installed app usually resumes instead of relaunching, so also look
+     for a new version whenever it comes back to the foreground. */
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      navigator.serviceWorker.controller?.postMessage({ type: 'brewlog:check' });
+    }
+  });
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   });

@@ -1,6 +1,12 @@
-/* Brewlog service worker — app shell cached. Google map tiles are never cached (Google's terms). */
+/* Brewlog service worker — app shell cached. Google map tiles are never cached (Google's terms).
 
-const VERSION = 'brewlog-v21';
+   The app files are served from the cache, so a launch doesn't wait on the
+   network at all. Each launch (and each return to the foreground) then fetches
+   the whole shell again in the background; only when every file has arrived is
+   the cache swapped over, so a page never loads half old, half new modules.
+   If anything changed, open pages are told and offer a reload. */
+
+const VERSION = 'brewlog-v22';
 const SHELL = `${VERSION}-shell`;
 
 const SHELL_FILES = [
@@ -60,6 +66,70 @@ self.addEventListener('activate', (e) => {
   );
 });
 
+const SHELL_PATHS = new Set(SHELL_FILES.map(u => new URL(u, self.registration.scope).pathname));
+
+function sameBytes(a, b) {
+  if (a.byteLength !== b.byteLength) return false;
+  const x = new Uint8Array(a), y = new Uint8Array(b);
+  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+  return true;
+}
+
+/* Fetch every shell file fresh; swap the cache only if all of them came back
+   from our own server (an expired Access session answers with a redirect to
+   Cloudflare's login, which must not end up in the cache). */
+let refreshing = null;
+let lastRefresh = 0;
+function refreshShell() {
+  if (refreshing) return refreshing;
+  if (Date.now() - lastRefresh < 20000) return Promise.resolve();
+  lastRefresh = Date.now();
+  refreshing = (async () => {
+    const fresh = await Promise.all(SHELL_FILES.map(async (u) => {
+      const res = await fetch(u, { cache: 'no-store', redirect: 'manual' });
+      if (!res.ok || res.type !== 'basic' || res.redirected) throw new Error(`refresh ${u}: ${res.status}`);
+      return [u, res, await res.clone().arrayBuffer()];
+    }));
+    const cache = await caches.open(SHELL);
+    let changed = false;
+    for (const [u, , buf] of fresh) {
+      const old = await cache.match(u);
+      if (!old || !sameBytes(buf, await old.arrayBuffer())) { changed = true; break; }
+    }
+    if (!changed) return;
+    await Promise.all(fresh.map(([u, res]) => cache.put(u, res)));
+    const pages = await self.clients.matchAll({ type: 'window' });
+    pages.forEach(c => c.postMessage({ type: 'brewlog:updated' }));
+  })().catch(() => {}).finally(() => { refreshing = null; });
+  return refreshing;
+}
+
+self.addEventListener('message', (e) => {
+  if (e.data?.type === 'brewlog:check') e.waitUntil(refreshShell());
+});
+
+/* Network-first, for anything outside the shell list. */
+function networkFirst(request) {
+  /* Straight to the server, past the browser's HTTP cache: iOS Safari kept
+     serving a stale styles.css from it without revalidating. (Navigations
+     can't take a RequestInit, and the server sends no-store for pages anyway.) */
+  const fresh = request.mode === 'navigate' ? fetch(request) : fetch(request, { cache: 'no-store' });
+  return fresh
+    .then((res) => {
+      if (res.ok && !res.redirected) {
+        const copy = res.clone();
+        caches.open(SHELL).then(c => c.put(request, copy));
+      }
+      return res;
+    })
+    .catch(async () => {
+      const hit = await caches.match(request);
+      if (hit) return hit;
+      if (request.mode === 'navigate') return caches.match('./index.html');
+      return Response.error();
+    });
+}
+
 self.addEventListener('fetch', (e) => {
   const { request } = e;
   if (request.method !== 'GET') return;
@@ -74,26 +144,19 @@ self.addEventListener('fetch', (e) => {
   // the Brewlog server's API and Cloudflare's login: never cache, never intercept
   if (/^\/(rest|storage|auth|functions)\/v1\/|^\/cdn-cgi\//.test(url.pathname)) return;
 
-  // app shell: network-first so updates land, falling back to cache offline
-  /* Straight to the server, past the browser's HTTP cache: iOS Safari kept
-     serving a stale styles.css from it without revalidating. (Navigations
-     can't take a RequestInit, and the server sends no-store for pages anyway.) */
-  const fresh = request.mode === 'navigate' ? fetch(request) : fetch(request, { cache: 'no-store' });
-  e.respondWith(
-    fresh
-      .then((res) => {
-        if (res.ok) {
-          const copy = res.clone();
-          caches.open(SHELL).then(c => c.put(request, copy));
-        }
-        return res;
-      })
-      .catch(async () => {
-        const hit = await caches.match(request);
-        if (hit) return hit;
-        if (request.mode === 'navigate') return caches.match('./index.html');
-        return Response.error();
-      })
-  );
-});
+  if (request.mode === 'navigate') {
+    /* Signing in is "load the page through Cloudflare's login" (?signin=…):
+       that one must really reach the network. */
+    if (url.search || !SHELL_PATHS.has(url.pathname)) { e.respondWith(networkFirst(request)); return; }
+    e.respondWith(caches.match(request).then(hit => hit || networkFirst(request)));
+    e.waitUntil(refreshShell());
+    return;
+  }
 
+  if (SHELL_PATHS.has(url.pathname) && !url.search) {
+    e.respondWith(caches.match(request).then(hit => hit || networkFirst(request)));
+    return;
+  }
+
+  e.respondWith(networkFirst(request));
+});
