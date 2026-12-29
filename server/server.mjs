@@ -37,8 +37,8 @@ const PLACES_DAILY_CAP = Number(process.env.GOOGLE_PLACES_DAILY_CAP || 300);
    and place details (Essentials: 10,000 free). At the cap the app falls back to
    OpenStreetMap until the next month (UTC). */
 const PLACES_MONTHLY_CAP = {
-  search: Number(process.env.GOOGLE_PLACES_MONTHLY_SEARCH_CAP || 800),
-  details: Number(process.env.GOOGLE_PLACES_MONTHLY_DETAILS_CAP || 5000),
+  search: Number(process.env.GOOGLE_PLACES_MONTHLY_SEARCH_CAP || 900),
+  details: Number(process.env.GOOGLE_PLACES_MONTHLY_DETAILS_CAP || 9000),
 };
 const BUCKET = 'bag-images';
 const ROW_TABLES = new Set(['beans', 'cafes', 'brews']);
