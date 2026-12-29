@@ -74,7 +74,7 @@ export async function brewSheet(bean, existing, onDone) {
     if (brew.method && !methods.includes(brew.method)) methods.unshift(brew.method);
 
     const node = h(`<div>
-      <div style="font-size:13.5px;color:var(--tan);font-weight:550;margin:-8px 0 16px">
+      <div style="font-size:13.5px;color:var(--tan);font-weight:550;line-height:1.35;margin:-2px 0 16px;padding-top:2px">
         ${esc(bean.name || 'Untitled')}${bean.roaster ? ` · ${esc(bean.roaster)}` : ''}
       </div>
 

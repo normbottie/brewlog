@@ -533,7 +533,7 @@ function showNearbySheet(found, cafes, onDone, opts = {}) {
         distanceMeters({ lat: x.lat, lng: x.lng }, { lat: c.lat, lng: c.lng }) < 60);
 
     const node = h(`<div>
-      <div class="hint" style="margin:-6px 0 14px">${esc(hint)}</div>
+      <div class="hint" style="margin:-2px 0 14px;padding-top:2px">${esc(hint)}</div>
       <div data-rows></div>
       ${found.some(c => c.source === 'google')
         ? '<div class="hint" style="margin-top:12px;text-align:center">Results from Google</div>'
