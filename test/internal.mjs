@@ -168,3 +168,37 @@ test('Bianca can make a placeholder bean, rename it, and remove it once empty', 
   assert.equal(r.status, 200); assert.equal(r.body.deleted, true);
   assert.ok(!(await call('GET', '/internal/v1/beans')).body.some(b => b.id === 'bean-ph'));
 });
+
+test('Bianca can set, replace and remove a brew\'s cup photo', async () => {
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 0xff, 0xd9]);
+  const put = (id, size, body, type = 'image/jpeg', token = 'test-token-123') => fetch(
+    `${base}/internal/v1/brews/${id}/photo${size ? `?size=${size}` : ''}`,
+    { method: 'PUT', headers: { 'Content-Type': type, Authorization: `Bearer ${token}` }, body });
+  const before = brewStamp('brew-1');
+  let r = await put('brew-1', 'full', jpeg);
+  assert.equal(r.status, 200);
+  let b = brewRow('brew-1');
+  assert.match(b.image_url, new RegExp(`^${NORM}/brew-brew-1\\.jpg\\?v=`));
+  assert.ok(fs.existsSync(path.join(dir, 'images', NORM, 'brew-brew-1.jpg')));
+  assert.ok(brewStamp('brew-1') > before, 'stamped so phones pull it');
+  assert.equal((await put('brew-1', 'thumb', jpeg)).status, 200);
+  assert.match(brewRow('brew-1').thumb_url, /brew-brew-1-t\.jpg\?v=/);
+  assert.equal(brewRow('brew-1').method, 'V60', 'other fields untouched');
+  // a second one replaces it with a new version stamp
+  const first = brewRow('brew-1').image_url;
+  await new Promise(res => setTimeout(res, 5));
+  await put('brew-1', 'full', jpeg);
+  assert.notEqual(brewRow('brew-1').image_url, first);
+  // refused: not a JPEG, a brew not there yet, someone else's, a bad size, a bad token
+  assert.equal((await put('brew-1', 'full', Buffer.from('hello'))).status, 415);
+  assert.equal((await put('no-such-brew', 'full', jpeg)).status, 404);
+  assert.equal((await put('brew-x', 'full', jpeg)).status, 404);
+  assert.equal((await put('brew-1', 'huge', jpeg)).status, 400);
+  assert.equal((await put('brew-1', 'full', jpeg, 'image/jpeg', 'wrong')).status, 401);
+  // DELETE takes both sizes away
+  r = await fetch(`${base}/internal/v1/brews/brew-1/photo`, { method: 'DELETE', headers: { Authorization: 'Bearer test-token-123' } });
+  assert.equal(r.status, 200);
+  b = brewRow('brew-1');
+  assert.equal(b.image_url, ''); assert.equal(b.thumb_url, '');
+  assert.ok(!fs.existsSync(path.join(dir, 'images', NORM, 'brew-brew-1.jpg')));
+});

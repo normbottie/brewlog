@@ -596,6 +596,10 @@ async function handlePlaces(req, res, me) {
    through upsertRows, so stamp() orders them and phones pull them on sync.
      GET  /internal/v1/beans    -> [{ id, name, roaster, last_used }] newest use first
      POST /internal/v1/brews    { id, bean_id, brewed_on, method, grind, recipe, verdict, notes, deleted }
+     PUT  /internal/v1/brews/<id>/photo?size=full|thumb   body: the JPEG, made the way the brew sheet makes
+                                 them (js/imaging.js brewVariants: full = long side 1280, q .86;
+                                 thumb = 320 square centre crop, q .78); the brew's photo, as if taken in Brewlog
+     DELETE /internal/v1/brews/<id>/photo                 removes both sizes
                                  creates or updates (only the fields sent change) */
 const INTERNAL_PORT = Number(process.env.INTERNAL_PORT || 8092);
 const SERVICE_TOKEN = process.env.BIANCA_SERVICE_TOKEN || '';
@@ -745,6 +749,35 @@ export function serviceSaveBean(me, body) {
   return { id: b.id, name: String(b.name || ''), roaster: String(b.roaster || ''), source: b.source || null, deleted: !!b.deleted };
 }
 
+/* A brew's cup photo from Bianca. Stored where the app's own sync puts it
+   (<owner>/brew-<id>.jpg and -t.jpg) and stamped onto the row with a fresh
+   ?v=, so every device pulls the new picture on its next sync. */
+const BREW_PHOTO_SIZES = { full: ['image_url', '.jpg'], thumb: ['thumb_url', '-t.jpg'] };
+function serviceBrewPhoto(me, id, size, buf) {
+  if (!ID_RE.test(String(id || ''))) throw new HttpError(400, 'Bad brew id');
+  const r = db.prepare('select user_id, data from rows where tbl = ? and id = ?').get('brews', id);
+  if (!r || r.user_id !== me.id || JSON.parse(r.data).deleted) throw new HttpError(404, 'No such brew (yet)');
+  if (buf === null) {   // DELETE: both sizes
+    for (const [, suffix] of Object.values(BREW_PHOTO_SIZES)) {
+      try { fs.unlinkSync(path.join(IMG_DIR, me.id, `brew-${id}${suffix}`)); } catch {}
+    }
+    upsertRows(me, 'brews', { id, image_url: '', thumb_url: '' });
+    return { ok: true };
+  }
+  const which = BREW_PHOTO_SIZES[size];
+  if (!which) throw new HttpError(400, 'size must be full or thumb');
+  if (imageType(buf) !== 'image/jpeg') throw new HttpError(415, 'Send a JPEG');
+  const rel = `${me.id}/brew-${id}${which[1]}`;
+  const file = path.join(IMG_DIR, rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = file + '.tmp-' + process.pid;
+  fs.writeFileSync(tmp, buf);
+  fs.renameSync(tmp, file);
+  const url = `${rel}?v=${Date.now().toString(36)}`;
+  upsertRows(me, 'brews', { id, [which[0]]: url });
+  return { ok: true, [which[0]]: url };
+}
+
 async function routeInternal(req, res) {
   const p = new URL(req.url, 'http://local').pathname;
   if (!tokenOK(req)) throw new HttpError(401, 'Bad service token');
@@ -752,6 +785,12 @@ async function routeInternal(req, res) {
   if (p === '/internal/v1/beans' && req.method === 'GET') return send(res, 200, serviceBeans(me));
   if (p === '/internal/v1/beans' && req.method === 'POST') return send(res, 200, serviceSaveBean(me, await readJSON(req)));
   if (p === '/internal/v1/brews' && req.method === 'POST') return send(res, 200, serviceSaveBrew(me, await readJSON(req)));
+  const ph = /^\/internal\/v1\/brews\/([^/]+)\/photo$/.exec(p);
+  if (ph && req.method === 'PUT') {
+    const size = new URL(req.url, 'http://local').searchParams.get('size') || 'full';
+    return send(res, 200, serviceBrewPhoto(me, decodeURIComponent(ph[1]), size, await readBody(req, MAX_IMAGE)));
+  }
+  if (ph && req.method === 'DELETE') return send(res, 200, serviceBrewPhoto(me, decodeURIComponent(ph[1]), null, null));
   throw new HttpError(404, 'Not found');
 }
 
