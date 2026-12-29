@@ -210,8 +210,11 @@ export async function render(root, id) {
   function paintVariants() {
     const opts = [];
     if (variants.saved) opts.push({ k: 'saved', label: 'Current' });
-    opts.push({ k: 'plain', label: 'Photo' });
-    if (hasImageAPI()) opts.push({ k: 'ai', label: 'AI studio' });
+    // re-framing needs the original photo: no tiles that can never fill in without it
+    if (rawBlob) {
+      opts.push({ k: 'plain', label: 'Photo' });
+      if (hasImageAPI()) opts.push({ k: 'ai', label: 'AI studio' });
+    }
 
     varRow.innerHTML = opts.map(o => {
       const v = variants[o.k];
@@ -366,7 +369,8 @@ export async function render(root, id) {
       selected = 'saved';
       paintVariants();
     }
-    const storedRaw = await beanRawBlob(bean.id);
+    if (bean.raw_url) status.innerHTML = `<span class="busy"><span class="spinner"></span>Fetching the original photo…</span>`;
+    const storedRaw = await beanRawBlob(bean);
     if (storedRaw) {
       try {
         rawBlob = storedRaw;
@@ -376,7 +380,11 @@ export async function render(root, id) {
         status.textContent = 'Tap the frame to replace the photo.';
       } catch { /* corrupt blob — fall through */ }
     } else if (savedURL) {
-      status.textContent = 'Only the finished image is saved for this bag — retake the photo to re-render it.';
+      status.textContent = bean.raw_url
+        ? 'Could not fetch the original photo. Try again when you are online, or retake it.'
+        : 'The original photo isn\'t uploaded yet: open Brewlog once on the device that took it and it will be here too. Or retake it.';
+    } else {
+      status.textContent = '';
     }
   }
 

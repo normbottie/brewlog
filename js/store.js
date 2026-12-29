@@ -262,17 +262,52 @@ function releaseURL(beanId) {
   if (c) { URL.revokeObjectURL(c.url); urlCache.delete(beanId); }
 }
 
+const rawSrcKey = (beanId) => `rawsrc:${beanId}`;
+
 export async function setBeanImage(beanId, blob, rawBlob) {
   await putBlob(imgKey(beanId), blob);
   if (rawBlob) await putBlob(rawKey(beanId), rawBlob);
   releaseURL(beanId);
   const bean = await getBean(beanId);
-  if (bean) { bean._imgDirty = true; await save('beans', bean); }
+  if (bean) {
+    bean._imgDirty = true;
+    if (rawBlob) bean._rawDirty = true;
+    await save('beans', bean);
+  }
 }
 
-/** The original camera photo, kept so the framing can be redone later. */
-export function beanRawBlob(beanId) {
-  return getBlob(rawKey(beanId));
+/** The original camera photo, kept so the framing can be redone later. It
+    goes up with sync (raw_url), so the editor on another device can redo the
+    framing too; this fetches it when this device doesn't have it yet. */
+export async function beanRawBlob(beanOrId) {
+  const bean = typeof beanOrId === 'string' ? await getBean(beanOrId) : beanOrId;
+  if (!bean) return null;
+  let blob = await getBlob(rawKey(bean.id));
+  const src = bean.raw_url || '';
+  // a local copy is good if it's waiting to go up, or came from (or became) the uploaded one
+  if (blob && src && !bean._rawDirty && (await metaGet(rawSrcKey(bean.id), null)) !== src) blob = null;
+  if (!blob && src) {
+    try { blob = await sb.downloadImage(src); } catch { return null; }
+    try { await putBlob(rawKey(bean.id), blob); await metaSet(rawSrcKey(bean.id), src); } catch {}
+  }
+  return blob || null;
+}
+
+/* The original goes up at most 2400 px on its long side: plenty to re-frame,
+   and a phone photo stays well under the server's 10 MB limit. */
+async function uploadableRaw(blob) {
+  try {
+    const bmp = await createImageBitmap(blob);
+    const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+    if (k === 1 && blob.size < 4e6 && /jpe?g|png|webp/.test(blob.type)) { bmp.close?.(); return blob; }
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close?.();
+    return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('encode')), 'image/jpeg', 0.9));
+  } catch {
+    return blob.size < 9.5e6 ? blob : null;
+  }
 }
 
 /** Object URL for a bean's studio shot, pulling from Supabase if needed. */
@@ -746,7 +781,7 @@ async function countPending() {
   return n;
 }
 
-const LOCAL_FIELDS = ['_dirty', '_imgDirty'];
+const LOCAL_FIELDS = ['_dirty', '_imgDirty', '_rawDirty'];
 function toRemote(rec, owner) {
   const out = { ...rec };
   LOCAL_FIELDS.forEach(f => delete out[f]);
@@ -928,6 +963,26 @@ export async function sync() {
       }
 
       if (table === 'beans') {
+        /* Originals: a new one, or one taken on this device before originals
+           were uploaded at all (they lived only here), goes up and the row
+           carries its path. Only to your own folder: the server allows no other. */
+        for (const b of local) {
+          if (b.deleted || (b.user_id && b.user_id !== owner)) continue;
+          if (!b._rawDirty && b.raw_url) continue;
+          const raw = await getBlob(rawKey(b.id));
+          if (!raw) { if (b._rawDirty) { delete b._rawDirty; await idb.put(table, b); } continue; }
+          try {
+            const up = await uploadableRaw(raw);
+            if (!up) { delete b._rawDirty; await idb.put(table, b); continue; }
+            const base = await sb.uploadImage(`${owner}/${b.id}-raw.jpg`, up);
+            b.raw_url = `${base}?v=${Date.now().toString(36)}`;
+            await metaSet(rawSrcKey(b.id), b.raw_url);
+            delete b._rawDirty;
+            b._dirty = true;
+            await idb.put(table, b);
+            if (!dirty.includes(b)) dirty.push(b);
+          } catch { /* retry next round */ }
+        }
         for (const b of dirty.filter(r => r._imgDirty)) {
           const blob = await getBlob(imgKey(b.id));
           if (!blob) { delete b._imgDirty; continue; }
