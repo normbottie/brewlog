@@ -235,6 +235,7 @@ export async function render(root) {
     edgeGrip = htmlMarker(mapRef, eastOf(area.center, area.radius), '<div class="area-grip"></div>',
       { draggable: true, anchor: 'center', zIndex: 900, title: 'Drag to resize the search area' });
 
+    [centerGrip, edgeGrip].forEach(m => m.classList?.add('area-marker'));
     /* An AdvancedMarkerElement only updates .position when the drag ends; while
        it moves, the drag event carries where it is. Reading .position mid-drag
        left the circle where it was and the grip wandering off on its own. */
@@ -531,6 +532,20 @@ async function refreshGoogleCafes(cafes) {
   }
 }
 
+/* Google's rating and a link to the place on Google Maps, under a result's address. */
+function googleLine(c) {
+  const bits = [];
+  if (Number.isFinite(c.google_rating)) {
+    const n = c.google_rating_count;
+    bits.push(`<span class="g-rating"><span aria-hidden="true">★</span> ${c.google_rating.toFixed(1)}`
+      + (Number.isFinite(n) ? ` <span class="g-count">(${n.toLocaleString()})</span>` : '') + '</span>');
+  }
+  if (c.maps_url) {
+    bits.push(`<a class="g-maps" href="${esc(c.maps_url)}" target="_blank" rel="noopener">Google Maps ↗</a>`);
+  }
+  return bits.length ? `<div class="g-line">${bits.join('')}</div>` : '';
+}
+
 /** Place search results, with the ones you've already rated marked. */
 function showNearbySheet(found, cafes, onDone, opts = {}) {
   if (!found.length) return;
@@ -558,6 +573,7 @@ function showNearbySheet(found, cafes, onDone, opts = {}) {
         <div class="body">
           <div class="nm">${esc(c.name)}</div>
           <div class="addr">${esc(c.address || c.tags?.['addr:street'] || 'No address on file')}</div>
+          ${googleLine(c)}
           ${mine ? `<div style="margin-top:5px">${stars(mine.rating)}</div>` : ''}
         </div>
         <div style="flex:0 0 auto;text-align:right">
@@ -574,6 +590,7 @@ function showNearbySheet(found, cafes, onDone, opts = {}) {
     });
 
     node.addEventListener('click', async (e) => {
+      if (e.target.closest('a[href]')) return;   // the Google Maps link opens on its own
       /* One tap saves it to Want to go, without the add sheet. */
       const wantBtn = e.target.closest('[data-want]');
       if (wantBtn) {
@@ -596,7 +613,8 @@ function showNearbySheet(found, cafes, onDone, opts = {}) {
       const mine = already(c);
       close();
       if (mine) { location.hash = `#/cafe/${mine.id}`; return; }
-      addCafeSheet(seedOf(c), cafes, onDone);
+      // the add sheet can step back to this list, rather than losing it
+      addCafeSheet(seedOf(c), cafes, onDone, { back: () => showNearbySheet(found, cafes, onDone, opts) });
     });
     node.addEventListener('keydown', (e) => {
       if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-i]')) { e.preventDefault(); e.target.click(); }
@@ -606,7 +624,7 @@ function showNearbySheet(found, cafes, onDone, opts = {}) {
   });
 }
 
-export function addCafeSheet(seed, cafes, onDone) {
+export function addCafeSheet(seed, cafes, onDone, { back } = {}) {
   const cafe = { ...blankCafe(), ...(seed || {}) };
   /* From a Google result: remember what Google said, so a later refresh can
      tell whether the address is still Google's or one you typed. */
@@ -615,6 +633,7 @@ export function addCafeSheet(seed, cafes, onDone) {
 
   return sheet('Add a café', (close) => {
     const node = h(`<div>
+      ${back ? `<button type="button" class="linky back-results" data-back-results>‹ Back to results</button>` : ''}
       <div class="field">
         <label for="c-name">Name</label>
         <input id="c-name" data-n placeholder="e.g. Sey Coffee" value="${esc(cafe.name || '')}">
@@ -738,6 +757,8 @@ export function addCafeSheet(seed, cafes, onDone) {
         location.hash = '#/cafes';
       }
     };
+
+    node.querySelector('[data-back-results]')?.addEventListener('click', () => { close(); back(); });
 
     return node;
   });

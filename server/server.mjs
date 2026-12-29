@@ -445,6 +445,8 @@ const placesUse = { day: '', count: 0 };
 const PLACES_FIELDS = [
   'places.id', 'places.displayName', 'places.shortFormattedAddress', 'places.formattedAddress',
   'places.location', 'places.types', 'places.businessStatus', 'nextPageToken',
+  // what the results list shows beside each place (rating fields put the call in Google's Enterprise tier)
+  'places.rating', 'places.userRatingCount', 'places.googleMapsUri',
 ].join(',');
 const COFFEEISH = /cafe|coffee|tea_house|bakery|juice|dessert/;
 
@@ -488,7 +490,7 @@ async function placeDetails(id) {
     throw new HttpError(502, 'Google place details failed', 'places_upstream');
   }
   if (json.businessStatus === 'CLOSED_PERMANENTLY') return { request_id: id, missing: true };
-  return { request_id: id, ...placeOut(json), name: undefined, types: undefined };
+  return { request_id: id, ...placeOut(json), name: undefined, types: undefined, rating: undefined, rating_count: undefined, maps_url: undefined };
 }
 
 const placeOut = (p) => ({
@@ -498,6 +500,9 @@ const placeOut = (p) => ({
   lat: p.location?.latitude,
   lng: p.location?.longitude,
   types: p.types || [],
+  rating: Number.isFinite(p.rating) ? p.rating : undefined,
+  rating_count: Number.isFinite(p.userRatingCount) ? p.userRatingCount : undefined,
+  maps_url: /^https:\/\/(maps\.google\.com|www\.google\.com\/maps|maps\.app\.goo\.gl)\//.test(p.googleMapsUri || '') ? p.googleMapsUri : undefined,
 });
 const usable = (p) => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lng);
 const num = (v, lo, hi) => { const n = Number(v); return Number.isFinite(n) && n >= lo && n <= hi ? n : null; };

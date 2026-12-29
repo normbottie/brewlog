@@ -98,6 +98,16 @@ function addressOf(tags = {}) {
 /* Google Places, through Brewlog's server (it holds the key and a daily cap).
    Resolves to null when Google isn't available for any reason (not set up,
    over the cap, offline), so the caller falls back to OpenStreetMap. */
+/* Google's star rating and its own Maps link for a place; a link is made from
+   the place ID if Google didn't send one. */
+function googleExtras(p) {
+  return {
+    google_rating: Number.isFinite(p.rating) ? p.rating : null,
+    google_rating_count: Number.isFinite(p.rating_count) ? p.rating_count : null,
+    maps_url: p.maps_url || (p.id ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name || 'cafe')}&query_place_id=${encodeURIComponent(p.id)}` : ''),
+  };
+}
+
 async function googlePlaces(body) {
   if (typeof location === 'undefined') return null;
   try {
@@ -156,6 +166,7 @@ export async function nearbyCafes({ lat, lng }, radius = 1500) {
         lng: p.lng,
         distance: distanceMeters({ lat, lng }, p),
         tags: googleTags(p.types),
+        ...googleExtras(p),
       }))
       .filter(p => p.distance <= radius)
       .sort((a, b) => a.distance - b.distance);
@@ -407,6 +418,7 @@ export async function searchPlacesByName(q, near = null, limit = 12) {
       lng: p.lng,
       distance: anchored ? distanceMeters(near, p) : null,
       tags: googleTags(p.types),
+      ...googleExtras(p),
     }));
   }
 
