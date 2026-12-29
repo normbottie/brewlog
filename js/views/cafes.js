@@ -331,20 +331,26 @@ export async function render(root) {
     }
   });
 
-  /* Both buttons only *place* a circle. Neither searches. */
+  /* Walking distance places the circle round you and searches it straight away
+     (Norm, 2026-12-28: the extra tap was just another step). This map area only
+     places a circle, sized to the screen, to adjust before searching. Either
+     circle can be dragged and searched again with the Search button. */
   view.querySelector('[data-near]').onclick = async (e) => {
     const btn = e.currentTarget;
     const original = btn.innerHTML;
     btn.disabled = true;
     btn.innerHTML = `<span class="spinner"></span> Finding you…`;
+    let placed = false;
     try {
       setArea(await locate(), WALKING);
+      placed = !!area;
     } catch (err) {
       nearStatus.textContent = err.message || 'Could not find you';
     } finally {
       btn.disabled = false;
       btn.innerHTML = original;
     }
+    if (placed) runSearch(view.querySelector('[data-runsearch]'));
   };
 
   view.querySelector('[data-here]').onclick = () => {

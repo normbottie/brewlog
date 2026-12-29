@@ -31,6 +31,15 @@ const MAPS_BROWSER_KEY = process.env.GOOGLE_MAPS_BROWSER_KEY || '';
 const MAPS_MAP_ID = process.env.GOOGLE_MAPS_MAP_ID || 'DEMO_MAP_ID';
 // Google bills per request: a hard daily ceiling on what this server will send.
 const PLACES_DAILY_CAP = Number(process.env.GOOGLE_PLACES_DAILY_CAP || 300);
+/* ...and monthly ones, kept in the database so a restart doesn't reset them, set
+   under Google's free monthly calls so Brewlog never runs up a bill: searches
+   (Text Search Enterprise, because of the rating fields: 1,000 free a month)
+   and place details (Essentials: 10,000 free). At the cap the app falls back to
+   OpenStreetMap until the next month (UTC). */
+const PLACES_MONTHLY_CAP = {
+  search: Number(process.env.GOOGLE_PLACES_MONTHLY_SEARCH_CAP || 800),
+  details: Number(process.env.GOOGLE_PLACES_MONTHLY_DETAILS_CAP || 5000),
+};
 const BUCKET = 'bag-images';
 const ROW_TABLES = new Set(['beans', 'cafes', 'brews']);
 const MAX_JSON = 5 * 1024 * 1024;
@@ -450,10 +459,18 @@ const PLACES_FIELDS = [
 ].join(',');
 const COFFEEISH = /cafe|coffee|tea_house|bakery|juice|dessert/;
 
-function countPlacesCall() {
-  const day = new Date().toISOString().slice(0, 10);
+export function countPlacesCall(kind = 'search') {
+  const now = new Date().toISOString();
+  const day = now.slice(0, 10);
   if (placesUse.day !== day) { placesUse.day = day; placesUse.count = 0; }
   if (placesUse.count >= PLACES_DAILY_CAP) throw new HttpError(429, 'Daily Google search limit reached', 'places_cap');
+  const key = `places:${kind}:${now.slice(0, 7)}`;
+  const used = Number(db.prepare('select v from meta where k = ?').get(key)?.v || 0);
+  if (used >= PLACES_MONTHLY_CAP[kind]) {
+    throw new HttpError(429, 'Free Google searches for this month are used up', 'places_cap');
+  }
+  db.prepare(`insert into meta (k, v) values (?, '1')
+    on conflict (k) do update set v = cast(cast(v as integer) + 1 as text)`).run(key);
   placesUse.count++;
 }
 
@@ -478,7 +495,7 @@ async function placesCall(body) {
 const DETAILS_FIELDS = 'id,location,shortFormattedAddress,formattedAddress,businessStatus';
 const PLACE_ID_RE = /^[A-Za-z0-9_-]{10,300}$/;
 async function placeDetails(id) {
-  countPlacesCall();
+  countPlacesCall('details');
   const up = await fetch('https://places.googleapis.com/v1/places/' + encodeURIComponent(id), {
     headers: { 'X-Goog-Api-Key': PLACES_KEY, 'X-Goog-FieldMask': DETAILS_FIELDS },
     signal: AbortSignal.timeout(15_000),
@@ -530,7 +547,9 @@ async function handlePlaces(req, res, me) {
     const seen = new Map();
     let token = '';
     for (let page = 0; page < 3; page++) {
-      const j = await placesCall(token ? { ...base, pageToken: token } : base);
+      let j;
+      try { j = await placesCall(token ? { ...base, pageToken: token } : base); }
+      catch (err) { if (page && err.code === 'places_cap') break; throw err; }   // out of calls: keep the pages we have
       for (const p of j.places || []) {
         if (p.businessStatus === 'CLOSED_PERMANENTLY') continue;
         const o = placeOut(p);
