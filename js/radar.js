@@ -34,8 +34,12 @@ export function radarSVG(ratings = {}, opts = {}) {
     g += `<line class="spoke" x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}"/>`;
   });
 
-  /* ring numbers, running left from the centre like the reference chart */
-  if (opts.showRingLabels !== false) {
+  const rated = ratedOf(ratings);
+  const any = Object.keys(rated).length > 0;
+
+  /* ring numbers, running left from the centre like the reference chart
+     (left out on an empty compass: there is nothing to read them against) */
+  if (any && opts.showRingLabels !== false) {
     for (let k = 1; k <= MAX; k++) {
       const x = cx - (R * k) / MAX;
       g += `<text class="ring-label" x="${x.toFixed(1)}" y="${(cy + 4).toFixed(1)}" text-anchor="middle">${k}</text>`;
@@ -44,8 +48,6 @@ export function radarSVG(ratings = {}, opts = {}) {
 
   /* data: only axes that were rated. With none, the compass stays empty
      rather than drawing a shape nobody chose. */
-  const rated = ratedOf(ratings);
-  const any = Object.keys(rated).length > 0;
   const vals = AXES.map(a => rated[a] ?? 0);
   if (any) {
     const dataPts = vals.map((v, i) => pt(i, (R * v) / MAX));
@@ -54,7 +56,12 @@ export function radarSVG(ratings = {}, opts = {}) {
       if (AXES[i] in rated) g += `<circle class="pt" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5.5"/>`;
     });
   } else {
-    g += `<text class="radar-empty" x="${cx}" y="${(cy - R * 0.62).toFixed(1)}" text-anchor="middle">Not rated yet</text>`;
+    // a small pill over the centre, where the shape would grow from
+    const w = 118, hgt = 32;
+    g += `<g class="radar-empty">
+      <rect x="${(cx - w / 2).toFixed(1)}" y="${(cy - hgt / 2).toFixed(1)}" width="${w}" height="${hgt}" rx="${hgt / 2}"/>
+      <text x="${cx}" y="${cy.toFixed(1)}" text-anchor="middle" dominant-baseline="central">Not rated yet</text>
+    </g>`;
   }
 
   /* axis labels */

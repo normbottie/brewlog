@@ -908,7 +908,8 @@ button.portrait:active { transform: none; }
 .radar .pt         { fill: #F3E4CE; stroke: rgba(26,20,16,.55); stroke-width: 1.2; }
 .radar .axis-label { fill: var(--text); font-size: 13.5px; font-weight: 560; }
 .radar .ring-label { fill: rgba(255,240,220,.24); font-size: 11.5px; }
-.radar .radar-empty { fill: var(--text-muted); font-size: 14px; font-weight: 520; paint-order: stroke; stroke: var(--espresso-2); stroke-width: 5px; stroke-linejoin: round; }
+.radar .radar-empty rect { fill: var(--espresso-2); stroke: var(--glass-brd); stroke-width: 1; }
+.radar .radar-empty text { fill: var(--text-muted); font-size: 13.5px; font-weight: 520; letter-spacing: .01em; }
 
 /* rating sliders -------------------------------------------------------- */
 .slider-row {
