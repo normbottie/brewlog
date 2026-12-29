@@ -90,11 +90,48 @@ export function ownerBadge(profile, { compact = false } = {}) {
   </span>`;
 }
 
+/* ---- where Back goes ------------------------------------------------
+   history.length can't answer "is there an earlier Brewlog screen?": it also
+   counts Cloudflare's sign-in page, other sites and forward entries, so the
+   Back arrow sometimes left the app or landed on the same screen again.
+   Instead each history entry Brewlog shows gets its position (history.state.
+   idx) and the trail of screens is kept for the tab's session; Back steps
+   to the previous screen when there is one, else to the screen's parent. */
+const TRAIL_KEY = 'brewlog:trail';
+let trail = (() => { try { return JSON.parse(sessionStorage.getItem(TRAIL_KEY)) || []; } catch { return []; } })();
+let cur = -1;            // position of the entry on screen
+let replacing = false;   // the next new entry replaces the current one
+
+/** Called by the router for every screen it shows. */
+export function noteRoute(hash) {
+  let idx = history.state?.idx;
+  if (!Number.isInteger(idx)) {
+    // a new entry (link, tab, location.hash =) or a replace
+    idx = replacing ? Math.max(cur, 0) : cur + 1;
+    try { history.replaceState({ ...(history.state || {}), idx }, ''); } catch {}
+    trail.length = idx;  // whatever was ahead of it is gone
+  }
+  replacing = false;
+  trail[idx] = hash;
+  cur = idx;
+  try { sessionStorage.setItem(TRAIL_KEY, JSON.stringify(trail.slice(0, idx + 1))); } catch {}
+}
+
+/** The Back arrow: the previous Brewlog screen, or `fallback` if this is the first. */
+export function goBack(fallback) {
+  if (cur > 0 && trail[cur - 1]) history.back();
+  else goReplace(fallback);
+}
+
 /* Navigate without leaving the current screen in the back stack.
    Use after a mutation — saving or deleting — so Back never returns to the
-   editor you just left or an entry that no longer exists. */
+   editor you just left or an entry that no longer exists. When the target
+   is the screen just before this one (save an edit, back on the bag), step
+   back to it instead, so it isn't in the stack twice. */
 export function goReplace(hash) {
+  if (cur > 0 && trail[cur - 1] === hash) { history.back(); return; }
   if (location.hash === hash) { location.reload(); return; }
+  replacing = true;
   location.replace(hash);
 }
 

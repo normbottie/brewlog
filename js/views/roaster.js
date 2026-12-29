@@ -5,7 +5,7 @@
    as you own a bag from them. */
 
 import { getRoaster, beanImageURL, AXES, AXIS_LABELS, isForeign, membersById, verdictLean } from '../store.js';
-import { h, esc, icon, empty, ownerBadge } from '../ui.js';
+import { goBack, h, esc, icon, empty, ownerBadge } from '../ui.js';
 import { thumbIcon } from './brew-sheet.js';
 import { radarSVG, tastingGuide } from '../radar.js';
 
@@ -63,10 +63,10 @@ export async function render(root, key) {
         ${AXES.map(a => `<div class="slider-row">
           <div class="lbl">${AXIS_LABELS[a]}</div>
           <div style="flex:1;height:5px;border-radius:3px;background:rgba(255,255,255,.09);overflow:hidden">
-            <div style="height:100%;width:${(r.ratings[a] / 5) * 100}%;
+            <div style="height:100%;width:${((r.ratings[a] || 0) / 5) * 100}%;
                  background:linear-gradient(90deg,rgba(201,168,124,.5),var(--tan-bright));border-radius:3px"></div>
           </div>
-          <div class="val">${one(r.ratings[a])}</div>
+          <div class="val">${Number.isFinite(r.ratings[a]) ? one(r.ratings[a]) : '—'}</div>
         </div>`).join('')}
       </div>
 
@@ -99,7 +99,7 @@ export async function render(root, key) {
   </div>`);
 
   view.querySelector('[data-back]').onclick = () =>
-    history.length > 1 ? history.back() : (location.hash = '#/beans');
+    goBack('#/beans');
 
   root.appendChild(view);
 

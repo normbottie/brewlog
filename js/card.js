@@ -4,7 +4,7 @@
    of glass and blur that no canvas can reproduce, and a 1080×1350 portrait is
    what actually reads on a phone screen once it's been sent to someone. */
 
-import { AXES, AXIS_LABELS, beanImageURL, beanAverageRatings, listBrews } from './store.js';
+import { AXES, AXIS_LABELS, beanImageURL, beanAverageRatings, listBrews, ratedOf } from './store.js';
 import { h, esc, sheet, toast } from './ui.js';
 
 const W = 1080;
@@ -158,10 +158,9 @@ function drawRadar(ctx, ratings, cx, cy, R) {
     ctx.stroke();
   });
 
-  const vals = AXES.map(a => {
-    const v = Number(ratings?.[a]);
-    return Number.isFinite(v) ? Math.max(0, Math.min(5, v)) : 0;
-  });
+  const rated = ratedOf(ratings);
+  if (!Object.keys(rated).length) return;   // never rated: the empty compass
+  const vals = AXES.map(a => rated[a] ?? 0);
   ctx.beginPath();
   vals.forEach((v, i) => {
     const [x, y] = pt(i, (R * v) / 5);
@@ -177,6 +176,7 @@ function drawRadar(ctx, ratings, cx, cy, R) {
 
   ctx.fillStyle = C.tanBright;
   vals.forEach((v, i) => {
+    if (!(AXES[i] in rated)) return;
     const [x, y] = pt(i, (R * v) / 5);
     ctx.beginPath();
     ctx.arc(x, y, 6, 0, Math.PI * 2);
@@ -194,11 +194,12 @@ function drawAxisBars(ctx, ratings, x, y, w) {
     ctx.fillStyle = C.muted;
     ctx.fillText(AXIS_LABELS[a], x, top + 10);
 
-    const v = Math.max(0, Math.min(5, Number(ratings?.[a]) || 0));
+    const r = ratedOf(ratings)[a];
+    const v = r ?? 0;
     ctx.font = `600 27px ${FONT}`;
     ctx.textAlign = 'right';
     ctx.fillStyle = C.text;
-    ctx.fillText(v.toFixed(1), x + w, top + 10);
+    ctx.fillText(Number.isFinite(r) ? v.toFixed(1) : '—', x + w, top + 10);
 
     const barY = top + 24;
     ctx.fillStyle = 'rgba(255,255,255,0.09)';

@@ -20,9 +20,25 @@ export const AXIS_LABELS = {
   body: 'Body',
 };
 
-/* A brew with no tasting profile logged yet starts at the middle of every
-   axis — neither good nor bad, just unanswered. */
-const DEFAULT_RATINGS = { aromatics: 3, acidity: 3, sweetness: 3, aftertaste: 3, body: 3 };
+/* A brew starts with no tasting profile at all: an axis counts only once
+   its slider has been moved. Brews logged before that started at 3 on every
+   axis, so a profile of exactly 3 everywhere is read as "never rated". */
+export function ratedOf(ratings) {
+  const out = {};
+  for (const a of AXES) {
+    const v = ratings?.[a];
+    if (v === null || v === undefined || v === '') continue;
+    const n = Number(v);
+    if (Number.isFinite(n)) out[a] = Math.max(0, Math.min(5, n));
+  }
+  if (AXES.every(a => out[a] === 3)) return {};
+  return out;
+}
+
+/** True when at least one axis has a score. */
+export function isRated(ratings) {
+  return Object.keys(ratedOf(ratings)).length > 0;
+}
 
 export const BREW_METHODS = [
   'Espresso', 'Latte', 'Cappuccino', 'Cortado', 'Flat White',
@@ -173,11 +189,12 @@ export async function getRoaster(key, opts = { shared: true }) {
   const newest = [...beans].sort((a, b) =>
     String(b.created_at || '').localeCompare(String(a.created_at || '')))[0];
 
+  // each bag counts once, and only on the axes someone actually rated
   const perBean = await Promise.all(beans.map(b => beanAverageRatings(b.id)));
   const ratings = {};
   for (const a of AXES) {
-    const vals = perBean.map(r => Number(r[a]) || 0);
-    ratings[a] = vals.reduce((s, v) => s + v, 0) / (vals.length || 1);
+    const vals = perBean.map(r => r[a]).filter(Number.isFinite);
+    if (vals.length) ratings[a] = vals.reduce((s, v) => s + v, 0) / vals.length;
   }
 
   const allBrews = (await Promise.all(beans.map(b => listBrews(b.id)))).flat();
@@ -314,7 +331,7 @@ export function blankBrew(beanId, method = '') {
     grind: '',
     recipe: '',
     verdict: null,
-    ratings: { ...DEFAULT_RATINGS },
+    ratings: {},
     notes: '',
     image_url: '',
     thumb_url: '',
@@ -340,13 +357,20 @@ export function verdictAverage(brews) {
   return { avg: sum / scored.length, count: scored.length, counts };
 }
 
+/* Per axis, over the brews that rated it; an axis nobody rated is left out. */
 function averageRatings(brews) {
+  const rated = (brews || []).map(b => ratedOf(b.ratings));
   const out = {};
   for (const a of AXES) {
-    const vals = (brews || []).map(b => Number(b.ratings?.[a])).filter(Number.isFinite);
-    out[a] = vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : DEFAULT_RATINGS[a];
+    const vals = rated.map(r => r[a]).filter(Number.isFinite);
+    if (vals.length) out[a] = vals.reduce((s, v) => s + v, 0) / vals.length;
   }
   return out;
+}
+
+/** How many of these brews carry any tasting score. */
+export function ratedCount(brews) {
+  return (brews || []).filter(b => isRated(b.ratings)).length;
 }
 
 /** A bag's tasting profile: the average of its brews' own profiles — the

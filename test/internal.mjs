@@ -77,7 +77,7 @@ test('creates a brew with the app\'s blank fields, stamped for sync', async () =
   assert.equal(b.verdict, null);
   assert.equal(b.notes, '');
   assert.equal(b.deleted, false);
-  assert.deepEqual(b.ratings, { aromatics: 3, acidity: 3, sweetness: 3, aftertaste: 3, body: 3 });
+  assert.deepEqual(b.ratings, {});
   assert.equal(b.source, 'bianca');
   assert.ok(brewStamp('bianca-shot-1') >= before, 'row stamp is fresh so phones pull it');
   assert.equal(b.updated_at, brewStamp('bianca-shot-1'));

@@ -6,7 +6,7 @@
    the cache swapped over, so a page never loads half old, half new modules.
    If anything changed, open pages are told and offer a reload. */
 
-const VERSION = 'brewlog-v22';
+const VERSION = 'brewlog-v23';
 const SHELL = `${VERSION}-shell`;
 
 const SHELL_FILES = [
@@ -68,6 +68,20 @@ self.addEventListener('activate', (e) => {
 
 const SHELL_PATHS = new Set(SHELL_FILES.map(u => new URL(u, self.registration.scope).pathname));
 
+/* Cloudflare rewrites HTML on the way out (Rocket Loader stamps a fresh random
+   token into every response, and may add its own <script> tags), so the page
+   never comes back byte-identical. Compare it with those parts taken out, or
+   every launch looks like an update. */
+const HTML_RE = /(\/|\.html)$/;
+function comparable(u, buf) {
+  if (!HTML_RE.test(u)) return buf;
+  const text = new TextDecoder().decode(buf)
+    .replace(/<script\b[^>]*\/cdn-cgi\/[^>]*>\s*<\/script>/gi, '')
+    .replace(/<script\b[^>]*>[^<]*__CF\$cv\$params[^<]*<\/script>/g, '')
+    .replace(/((?:type|data-cf-settings)=["'])[0-9a-f]{16,}-/gi, '$1');
+  return new TextEncoder().encode(text).buffer;
+}
+
 function sameBytes(a, b) {
   if (a.byteLength !== b.byteLength) return false;
   const x = new Uint8Array(a), y = new Uint8Array(b);
@@ -94,7 +108,7 @@ function refreshShell() {
     let changed = false;
     for (const [u, , buf] of fresh) {
       const old = await cache.match(u);
-      if (!old || !sameBytes(buf, await old.arrayBuffer())) { changed = true; break; }
+      if (!old || !sameBytes(comparable(u, buf), comparable(u, await old.arrayBuffer()))) { changed = true; break; }
     }
     if (!changed) return;
     await Promise.all(fresh.map(([u, res]) => cache.put(u, res)));

@@ -5,7 +5,7 @@ import {
   listCafes, getCafe,
   ROAST_LEVELS, PROCESSES,
 } from '../store.js';
-import { h, esc, icon, toast, goReplace } from '../ui.js';
+import { h, esc, icon, toast, goReplace, goBack } from '../ui.js';
 import {
   fileToImage, plainFrame, apiStudio, readBagLabel, hasImageAPI,
 } from '../imaging.js';
@@ -322,7 +322,7 @@ export async function render(root, id) {
   /* ---------- form wiring ---------- */
 
   view.querySelector('[data-back]').onclick = () =>
-    history.length > 1 ? history.back() : (location.hash = '#/beans');
+    goBack(isNew ? '#/beans' : `#/bean/${bean.id}`);
 
   view.querySelector('[data-save]').onclick = async (e) => {
     const btn = e.currentTarget;

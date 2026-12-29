@@ -7,10 +7,10 @@
 import {
   getBean, beanImageURL, removeBean, AXES, AXIS_LABELS, isForeign, membersById,
   importBean, myBeanLike, beanNeighbours, canEdit, listBrews, brewImageURL,
-  cafeForBean, roasterKey, beanAverageRatings, verdictAverage, verdictLean,
+  cafeForBean, roasterKey, beanAverageRatings, verdictAverage, verdictLean, ratedCount,
 } from '../store.js';
 import { brewSheet, thumbIcon } from './brew-sheet.js';
-import { h, esc, icon, fmtDate, confirmSheet, toast, ownerBadge, goReplace, sheet } from '../ui.js';
+import { h, esc, icon, fmtDate, confirmSheet, toast, ownerBadge, goReplace, goBack, sheet } from '../ui.js';
 import { radarSVG, tastingGuide } from '../radar.js';
 import { shareBeanCard } from '../card.js';
 
@@ -73,6 +73,7 @@ export async function render(root, id) {
   const brews = await listBrews(id);
   const avgRatings = await beanAverageRatings(id);
   const verdict = verdictAverage(brews);
+  const rated = ratedCount(brews);
   const cafe = await cafeForBean(b);
   const rKey = roasterKey(b.roaster);
 
@@ -155,16 +156,16 @@ export async function render(root, id) {
         <div class="radar-wrap">${radarSVG(avgRatings)}</div>
         <div class="axis-strip">
           ${AXES.map(a => `<div class="axis-stat">
-            <div class="n">${(Number(avgRatings[a]) || 0).toFixed(1)}</div>
+            <div class="n">${Number.isFinite(avgRatings[a]) ? avgRatings[a].toFixed(1) : '—'}</div>
             <div class="k" title="${esc(AXIS_LABELS[a])}">${esc(AXIS_SHORT[a] || AXIS_LABELS[a])}</div>
           </div>`).join('')}
         </div>
         ${tastingGuide()}
       </div>
-      ${brews.length ? `<div class="hint" style="margin-top:8px;text-align:center">
-             Averaged over ${brews.length} brew${brews.length === 1 ? '' : 's'}.
+      ${rated ? `<div class="hint" style="margin-top:8px;text-align:center">
+             Averaged over ${rated} rated brew${rated === 1 ? '' : 's'}.
            </div>` : `<div class="hint" style="margin-top:8px;text-align:center">
-             Log a brew to start its tasting profile.
+             ${brews.length ? 'Rate a brew' : 'Log a brew'} to start its tasting profile.
            </div>`}
 
       ${kv.length ? `<h2 class="section">Details</h2>
@@ -179,7 +180,7 @@ export async function render(root, id) {
     </div>
   </div>`);
 
-  view.querySelector('[data-back]').onclick = () => history.length > 1 ? history.back() : (location.hash = '#/beans');
+  view.querySelector('[data-back]').onclick = () => goBack('#/beans');
   view.querySelector('[data-edit]')?.addEventListener('click', () => { location.hash = `#/bean/${b.id}/edit`; });
   view.querySelector('[data-del]')?.addEventListener('click', async () => {
     if (await confirmSheet('Delete this bean?', `“${b.name || 'Untitled'}” and its photo will be removed.`)) {

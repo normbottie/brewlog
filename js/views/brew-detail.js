@@ -5,7 +5,7 @@ import {
   getBrew, getBean, listBrews, brewImageURL, isForeign, membersById, canEdit,
   BREW_VERDICTS,
 } from '../store.js';
-import { h, esc, icon, fmtDate, ownerBadge, goReplace } from '../ui.js';
+import { h, esc, icon, fmtDate, ownerBadge, goReplace, goBack } from '../ui.js';
 import { brewSheet, thumbIcon } from './brew-sheet.js';
 import { shotChart } from './shot-chart.js';
 
@@ -97,7 +97,7 @@ export async function render(root, id) {
   </div>`);
 
   view.querySelector('[data-back]').onclick = () =>
-    history.length > 1 ? history.back() : (location.hash = `#/bean/${brew.bean_id}`);
+    goBack(`#/bean/${brew.bean_id}`);
   view.querySelector('[data-bean]')?.addEventListener('click',
     () => { location.hash = `#/bean/${brew.bean_id}`; });
 

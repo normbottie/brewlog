@@ -1,6 +1,6 @@
 /* Tasting radar — SVG, no dependencies. */
 
-import { AXES, AXIS_LABELS } from './store.js';
+import { AXES, AXIS_LABELS, ratedOf } from './store.js';
 
 const MAX = 5;
 
@@ -42,16 +42,20 @@ export function radarSVG(ratings = {}, opts = {}) {
     }
   }
 
-  /* data */
-  const vals = AXES.map(a => {
-    const v = Number(ratings[a]);
-    return Number.isFinite(v) ? Math.max(0, Math.min(MAX, v)) : 0;
-  });
-  const dataPts = vals.map((v, i) => pt(i, (R * v) / MAX));
-  g += `<polygon class="area" points="${dataPts.map(p => p.map(v => v.toFixed(1)).join(',')).join(' ')}"/>`;
-  dataPts.forEach(([x, y]) => {
-    g += `<circle class="pt" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5.5"/>`;
-  });
+  /* data: only axes that were rated. With none, the compass stays empty
+     rather than drawing a shape nobody chose. */
+  const rated = ratedOf(ratings);
+  const any = Object.keys(rated).length > 0;
+  const vals = AXES.map(a => rated[a] ?? 0);
+  if (any) {
+    const dataPts = vals.map((v, i) => pt(i, (R * v) / MAX));
+    g += `<polygon class="area" points="${dataPts.map(p => p.map(v => v.toFixed(1)).join(',')).join(' ')}"/>`;
+    dataPts.forEach(([x, y], i) => {
+      if (AXES[i] in rated) g += `<circle class="pt" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5.5"/>`;
+    });
+  } else {
+    g += `<text class="radar-empty" x="${cx}" y="${(cy - R * 0.62).toFixed(1)}" text-anchor="middle">Not rated yet</text>`;
+  }
 
   /* axis labels */
   AXES.forEach((a, i) => {
@@ -63,7 +67,9 @@ export function radarSVG(ratings = {}, opts = {}) {
   });
 
   return `<svg class="radar" viewBox="0 0 ${size} ${size}" role="img"
-    aria-label="Tasting profile: ${AXES.map((a, i) => `${AXIS_LABELS[a]} ${vals[i].toFixed(1)}`).join(', ')}">${g}</svg>`;
+    aria-label="${any
+      ? `Tasting profile: ${AXES.map((a, i) => `${AXIS_LABELS[a]} ${a in rated ? vals[i].toFixed(1) : 'not rated'}`).join(', ')}`
+      : 'Tasting profile: not rated yet'}">${g}</svg>`;
 }
 
 /** Tiny sparkline version for list cards. */
@@ -71,8 +77,10 @@ export function radarMini(ratings = {}, size = 34) {
   const cx = size / 2, cy = size / 2, R = size * 0.42;
   const n = AXES.length;
   const angle = (i) => (-90 + i * (360 / n)) * (Math.PI / 180);
+  const rated = ratedOf(ratings);
+  const any = Object.keys(rated).length > 0;
   const pts = AXES.map((a, i) => {
-    const v = Math.max(0, Math.min(5, Number(ratings[a]) || 0));
+    const v = rated[a] ?? 0;
     const r = (R * v) / 5;
     return `${(cx + Math.cos(angle(i)) * r).toFixed(1)},${(cy + Math.sin(angle(i)) * r).toFixed(1)}`;
   }).join(' ');
@@ -80,7 +88,7 @@ export function radarMini(ratings = {}, size = 34) {
     `${(cx + Math.cos(angle(i)) * R).toFixed(1)},${(cy + Math.sin(angle(i)) * R).toFixed(1)}`).join(' ');
   return `<svg class="radar-mini" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true">
     <polygon points="${outline}" fill="none" stroke="rgba(255,240,220,.14)" stroke-width="1"/>
-    <polygon points="${pts}" fill="rgba(201,168,124,.34)" stroke="#C9A87C" stroke-width="1.4" stroke-linejoin="round"/>
+    ${any ? `<polygon points="${pts}" fill="rgba(201,168,124,.34)" stroke="#C9A87C" stroke-width="1.4" stroke-linejoin="round"/>` : ''}
   </svg>`;
 }
 

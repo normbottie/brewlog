@@ -4,7 +4,7 @@ import {
   getCafe, saveCafe, removeCafe, isForeign, membersById, canEdit, isWishlist,
   beansForCafe, beanImageURL,
 } from '../store.js';
-import { h, esc, icon, stars, bindStars, toast, confirmSheet, fmtDate, ownerBadge, goReplace } from '../ui.js';
+import { h, esc, icon, stars, bindStars, toast, confirmSheet, fmtDate, ownerBadge, goReplace, goBack } from '../ui.js';
 import { loadGoogleMaps, createMap, htmlMarker, mapUnavailable } from '../gmap.js';
 
 export async function render(root, id) {
@@ -102,7 +102,7 @@ export async function render(root, id) {
   }
 
   view.querySelector('[data-back]').onclick = () =>
-    history.length > 1 ? history.back() : (location.hash = '#/cafes');
+    goBack('#/cafes');
 
   view.querySelector('[data-del]')?.addEventListener('click', async () => {
     if (await confirmSheet('Delete this café?', `“${cafe.name || 'Untitled'}” will be removed.`)) {

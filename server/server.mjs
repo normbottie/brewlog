@@ -672,7 +672,7 @@ export function serviceSaveBrew(me, body) {
     Object.assign(row, {
       brewed_on: new Date().toISOString().slice(0, 10), method: '', grind: '', recipe: '',
       verdict: null, notes: '', image_url: '', thumb_url: '', deleted: false,
-      ratings: { aromatics: 3, acidity: 3, sweetness: 3, aftertaste: 3, body: 3 },
+      ratings: {},   // unrated until someone moves a slider
       source: 'bianca',
       ...row,
     });

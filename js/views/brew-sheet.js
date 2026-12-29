@@ -10,7 +10,7 @@
 
 import {
   blankBrew, saveBrew, setBrewImage, brewImageURL, removeBrew, listBrews,
-  AXES, AXIS_LABELS,
+  AXES, AXIS_LABELS, ratedOf,
 } from '../store.js';
 import { h, esc, icon, sheet, toast, confirmSheet, bindRange } from '../ui.js';
 import { radarSVG, tastingGuide } from '../radar.js';
@@ -27,7 +27,8 @@ function methodChoices(lastMethod) {
   return out.slice(0, 6);
 }
 
-const fmtR = (v) => Number(v ?? 0).toFixed(1);
+// an axis nobody has scored reads as a dash, not as a zero
+const fmtR = (v) => Number.isFinite(v) ? v.toFixed(1) : '—';
 
 /* The rotation goes on an inner <g>, not on the <svg> itself: a transform on
    the root element moves the whole box in its parent's coordinates, which
@@ -62,7 +63,7 @@ export async function brewSheet(bean, existing, onDone) {
   const firstBrew = priorBrews.length === 0;
 
   const brew = existing
-    ? { ...existing, ratings: { ...existing.ratings } }
+    ? { ...existing, ratings: ratedOf(existing.ratings) }
     : blankBrew(bean.id, priorBrews[0]?.method || '');
   const isNew = !existing;
   let pending = null;      // { thumb, full } not yet stored
@@ -123,10 +124,15 @@ export async function brewSheet(bean, existing, onDone) {
         <div class="glass card-pad" style="margin-top:12px">
           ${AXES.map(a => `<div class="slider-row">
             <div class="lbl">${AXIS_LABELS[a]}</div>
-            <input type="range" min="0" max="5" step="0.1" value="${brew.ratings[a]}" data-axis="${a}"
+            <input type="range" min="0" max="5" step="0.1" value="${brew.ratings[a] ?? 0}" data-axis="${a}"
                    aria-label="${AXIS_LABELS[a]}">
             <div class="val" data-axisval="${a}">${fmtR(brew.ratings[a])}</div>
           </div>`).join('')}
+          <div class="hint" style="margin-top:6px;display:flex;align-items:center;gap:8px">
+            <span style="flex:1">Only the axes you move are scored.</span>
+            <button type="button" class="linky" data-clear-ratings
+                    ${Object.keys(brew.ratings).length ? '' : 'hidden'}>Clear scores</button>
+          </div>
         </div>
       </details>
 
@@ -207,7 +213,19 @@ export async function brewSheet(bean, existing, onDone) {
         brew.ratings[a] = Math.round(Number(inp.value) * 10) / 10;
         node.querySelector(`[data-axisval="${a}"]`).textContent = fmtR(brew.ratings[a]);
         radarBox.innerHTML = radarSVG(brew.ratings);
+        clearBtn.hidden = false;
       });
+    });
+    const clearBtn = node.querySelector('[data-clear-ratings]');
+    clearBtn.addEventListener('click', () => {
+      brew.ratings = {};
+      node.querySelectorAll('[data-axis]').forEach(inp => {
+        inp.value = 0;
+        inp.style.setProperty('--pct', '0%');
+        node.querySelector(`[data-axisval="${inp.dataset.axis}"]`).textContent = fmtR(undefined);
+      });
+      radarBox.innerHTML = radarSVG(brew.ratings);
+      clearBtn.hidden = true;
     });
 
     node.querySelector('[data-verdict]').addEventListener('click', (e) => {

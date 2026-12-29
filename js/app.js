@@ -1,6 +1,6 @@
 /* Router + shell. */
 
-import { esc, icon, toast } from './ui.js';
+import { esc, icon, toast, noteRoute } from './ui.js';
 import {
   queueSync, onSyncChange, syncState, loadCachedProfiles, needsOnboarding, isApproved,
 } from './store.js';
@@ -134,6 +134,7 @@ async function doRoute() {
     if (m) { match = fn(m); break; }
   }
   if (!match) { location.replace('#/beans'); return; }
+  noteRoute(hash);
 
   if (current && current.destroy) { try { current.destroy(); } catch {} }
   current = null;
