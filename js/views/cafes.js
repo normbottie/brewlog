@@ -235,19 +235,30 @@ export async function render(root) {
     edgeGrip = htmlMarker(mapRef, eastOf(area.center, area.radius), '<div class="area-grip"></div>',
       { draggable: true, anchor: 'center', zIndex: 900, title: 'Drag to resize the search area' });
 
-    centerGrip.addListener('drag', () => {
-      area.center = markerPos(centerGrip);
+    /* An AdvancedMarkerElement only updates .position when the drag ends; while
+       it moves, the drag event carries where it is. Reading .position mid-drag
+       left the circle where it was and the grip wandering off on its own. */
+    const at = (e, m) => (e?.latLng ? { lat: e.latLng.lat(), lng: e.latLng.lng() } : markerPos(m));
+    const moveTo = (p) => {
+      area.center = p;
       areaCircle.setCenter(area.center);
       edgeGrip.position = eastOf(area.center, area.radius);
-    });
-    edgeGrip.addListener('drag', () => {
-      area.radius = clampR(distanceMeters(area.center, markerPos(edgeGrip)));
+    };
+    const resizeTo = (p) => {
+      area.radius = clampR(distanceMeters(area.center, p));
       areaCircle.setRadius(area.radius);
       areaLabel();
+    };
+    centerGrip.addListener('drag', (e) => moveTo(at(e, centerGrip)));
+    centerGrip.addListener('dragend', (e) => moveTo(at(e, centerGrip)));
+    edgeGrip.addListener('drag', (e) => resizeTo(at(e, edgeGrip)));
+    /* Snap the grip back to due east on release (and onto the edge, if it was
+       dragged past the largest circle), so it doesn't drift round the circle
+       and become hard to find next time. */
+    edgeGrip.addListener('dragend', (e) => {
+      resizeTo(at(e, edgeGrip));
+      edgeGrip.position = eastOf(area.center, area.radius);
     });
-    /* Snap the grip back to due east on release, so it doesn't drift round
-       the circle and become hard to find next time. */
-    edgeGrip.addListener('dragend', () => { edgeGrip.position = eastOf(area.center, area.radius); });
 
     areaBar.hidden = false;
     areaLabel();
