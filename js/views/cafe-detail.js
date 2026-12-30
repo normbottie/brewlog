@@ -2,9 +2,10 @@
 
 import {
   getCafe, saveCafe, removeCafe, isForeign, membersById, canEdit, isWishlist,
-  beansForCafe, beanImageURL,
+  beansForCafe, beanImageURL, listVisits, visitPhotoURL,
 } from '../store.js';
-import { h, esc, icon, stars, bindStars, toast, confirmSheet, fmtDate, ownerBadge, goReplace, goBack } from '../ui.js';
+import { visitSheet, showVisitPhoto } from './visit-sheet.js';
+import { h, esc, icon, stars, toast, confirmSheet, fmtDate, ownerBadge, goReplace, goBack } from '../ui.js';
 import { loadGoogleMaps, createMap, htmlMarker, mapUnavailable } from '../gmap.js';
 
 export async function render(root, id) {
@@ -24,6 +25,17 @@ export async function render(root, id) {
   /* Shared scope: a friend's bag bought at your café is worth seeing here,
      and ids can't collide. */
   const beans = await beansForCafe(cafe.id, { shared: true });
+  const visits = await listVisits(cafe.id);
+  const visitCard = (v) => `<div class="glass visit-card" data-visit="${esc(v.id)}" ${locked ? '' : 'role="button" tabindex="0"'}>
+      <div class="visit-head">
+        <span class="visit-date">${fmtDate(v.visited_on)}</span>
+        ${Number(v.rating) ? stars(Number(v.rating)) : '<span class="hint" style="margin:0">No stars</span>'}
+        ${locked ? '' : `<span class="chev">${icon('back')}</span>`}
+      </div>
+      ${v.notes ? `<div class="visit-notes">${esc(v.notes)}</div>` : ''}
+      ${v.photos?.length ? `<div class="visit-photos">${v.photos.map(p =>
+        `<button type="button" class="vp" data-photo="${esc(v.id)}:${esc(p.id)}" aria-label="Open photo"><img data-vimg="${esc(v.id)}:${esc(p.id)}" alt=""></button>`).join('')}</div>` : ''}
+    </div>`;
 
   const view = h(`<div>
     <div class="topbar">
@@ -40,14 +52,12 @@ export async function render(root, id) {
         </div>
         <h2 style="margin:0;font-size:23px;letter-spacing:-.02em">${esc(cafe.name || 'Untitled')}</h2>
         <div class="hint" style="margin-top:5px">${esc(cafe.address || 'No address')}</div>
-        ${want ? `<div class="chip chip-want" style="margin-top:14px">Not visited yet</div>
-          ${locked ? '' : `<button class="btn-primary btn-block" data-visited style="margin-top:14px">
-              Mark as visited
-            </button>
-            <div class="hint" style="margin-top:8px">Or rate it below — that counts as visiting.</div>`}` : ''}
-        <div style="margin-top:14px" data-stars>${stars(cafe.rating, { size: 'lg', interactive: !locked })}</div>
-        <div class="hint" style="margin-top:6px">${locked ? ''
-          : want ? 'Rating it moves it to your visited list' : 'Tap to change the rating'}</div>
+        ${want ? `<div class="chip chip-want" style="margin-top:14px">Not visited yet</div>`
+          : `<div style="margin-top:14px">${stars(Number(cafe.rating) || 0, { size: 'lg' })}</div>
+             <div class="hint" style="margin-top:6px">${[
+               visits.length ? (visits.length === 1 ? '1 visit' : `${visits.length} visits`) : '',
+               cafe.visited_on ? `last ${fmtDate(cafe.visited_on)}` : ''].filter(Boolean).join(' · ')}</div>`}
+        ${locked ? '' : `<button class="btn-primary btn-block" data-log style="margin-top:14px">Log a visit</button>`}
         ${foreign ? `<div class="read-only-note" style="margin-top:14px;justify-content:center">
           ${ownerBadge(owner)} <span>${locked ? 'Shared entry — read only'
             : 'Shared entry — you are editing it as an admin'}</span></div>` : ''}
@@ -60,6 +70,9 @@ export async function render(root, id) {
           <a class="btn btn-sm" style="flex:1" target="_blank" rel="noopener"
              href="https://maps.apple.com/?ll=${cafe.lat},${cafe.lng}&q=${encodeURIComponent(cafe.name || 'Cafe')}">Directions</a>
         </div>` : ''}
+
+      ${visits.length ? `<h2 class="section">Visits</h2>
+        <div data-visits>${visits.map(visitCard).join('')}</div>` : ''}
 
       ${beans.length ? `<h2 class="section">Beans from here</h2>
         <div data-beans>${beans.map(b => `
@@ -78,28 +91,13 @@ export async function render(root, id) {
       <h2 class="section">Notes</h2>
       <div class="glass card-pad">
         <textarea data-notes ${locked ? 'readonly' : ''} placeholder="What to order, seating, wifi…">${esc(cafe.notes)}</textarea>
-        <div class="field-row" style="margin-top:12px">
-          <div class="field" style="margin:0">
-            <label for="c-visit">${want ? 'Visited on' : 'Last visited'}</label>
-            <input id="c-visit" type="date" data-visit ${locked ? 'disabled' : ''} value="${esc(cafe.visited_on || '')}">
-          </div>
-        </div>
       </div>
 
       <div style="height:18px"></div>
-      ${locked ? '' : '<button class="btn-primary btn-block" data-save>Save changes</button>'}
+      ${locked ? '' : '<button class="btn-primary btn-block" data-save>Save notes</button>'}
       <div class="hint" style="text-align:center;margin-top:12px">Added ${fmtDate(cafe.created_at)}</div>
     </div>
   </div>`);
-
-  let rating = cafe.rating;
-  const starBox = view.querySelector('[data-stars]');
-  if (!locked) {
-    bindStars(starBox, v => {
-      rating = rating === v ? 0 : v;
-      starBox.innerHTML = stars(rating, { size: 'lg', interactive: true });
-    });
-  }
 
   view.querySelector('[data-back]').onclick = () =>
     goBack('#/cafes');
@@ -112,24 +110,27 @@ export async function render(root, id) {
     }
   });
 
-  view.querySelector('[data-visited]')?.addEventListener('click', async () => {
-    cafe.visited_on = new Date().toISOString().slice(0, 10);
-    cafe.notes = view.querySelector('[data-notes]').value;
-    cafe.rating = rating;
-    await saveCafe(cafe);
-    toast('Marked as visited');
-    document.dispatchEvent(new CustomEvent('brewlog:data'));
+  const refresh = () => document.dispatchEvent(new CustomEvent('brewlog:data'));
+  view.querySelector('[data-log]')?.addEventListener('click', () => visitSheet(cafe, null, refresh));
+  view.querySelector('[data-visits]')?.addEventListener('click', (e) => {
+    const ph = e.target.closest('[data-photo]');
+    if (ph) {
+      const [vid, pid] = ph.dataset.photo.split(':');
+      const v = visits.find(x => x.id === vid);
+      const p = v?.photos.find(x => x.id === pid);
+      if (p) showVisitPhoto(v, p);
+      return;
+    }
+    const card = e.target.closest('[data-visit]');
+    if (!card || locked) return;
+    visitSheet(cafe, visits.find(x => x.id === card.dataset.visit), refresh);
   });
 
   view.querySelector('[data-save]')?.addEventListener('click', async () => {
-    cafe.rating = rating;
     cafe.notes = view.querySelector('[data-notes]').value;
-    cafe.visited_on = view.querySelector('[data-visit]').value;
-    // giving it stars means you have been, so date it if nothing else has
-    if (rating && !cafe.visited_on) cafe.visited_on = new Date().toISOString().slice(0, 10);
     await saveCafe(cafe);
     toast('Saved');
-    document.dispatchEvent(new CustomEvent('brewlog:data'));
+    refresh();
   });
 
   root.appendChild(view);
@@ -148,6 +149,13 @@ export async function render(root, id) {
     const img = view.querySelector(`[data-beanimg="${b.id}"]`);
     if (url && img) { img.src = url; img.hidden = false; }
   });
+
+  for (const v of visits) for (const p of v.photos || []) {
+    visitPhotoURL(v, p, 'thumb').then(url => {
+      const img = view.querySelector(`[data-vimg="${v.id}:${p.id}"]`);
+      if (url && img) img.src = url;
+    });
+  }
 
   return { destroy() {} };
 }

@@ -1548,3 +1548,30 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 .cafe-row .g-rating + .g-maps::before { content: '·'; color: var(--text-faint); margin-right: 7px; }
 .cafe-row .g-maps { color: var(--tan); text-decoration: none; font-weight: 560; padding: 4px 0; }
 .back-results { display: block; margin: -4px 0 12px; font-size: 14px; }
+
+/* ============================================================
+   Café visits
+   ============================================================ */
+.visit-card { padding: 13px 15px; border-radius: var(--radius-md); margin-bottom: 10px; cursor: pointer; }
+.visit-head { display: flex; align-items: center; gap: 10px; }
+.visit-head .visit-date { font-weight: 620; font-size: 15px; flex: 1; }
+.visit-head .chev { transform: rotate(180deg); color: var(--text-faint); display: inline-flex; }
+.visit-head .chev svg { width: 16px; height: 16px; }
+.visit-notes { margin-top: 7px; font-size: 14px; line-height: 1.4; white-space: pre-wrap; color: var(--text-dim, inherit); }
+.visit-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 7px; margin-top: 10px; }
+.visit-photos .vp {
+  position: relative; aspect-ratio: 1/1; border-radius: 11px; overflow: hidden; padding: 0; border: 0;
+  background: rgba(255,255,255,.06); display: block; width: 100%;
+}
+.visit-photos .vp img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.visit-photos .vp img:not([src]) { visibility: hidden; }
+.visit-photos .vp-x {
+  position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; border-radius: 50%;
+  border: 0; padding: 0; background: rgba(20,14,10,.72); color: #fff; font-size: 17px; line-height: 24px;
+}
+.visit-photos .vp-add {
+  display: grid; place-content: center; justify-items: center; gap: 3px; cursor: pointer;
+  border: 1.5px dashed rgba(255,255,255,.22); color: var(--tan); font-size: 12px; font-weight: 600;
+}
+.visit-photos .vp-add svg { width: 22px; height: 22px; }
+.visit-photo-full img { width: 100%; border-radius: 14px; display: block; }

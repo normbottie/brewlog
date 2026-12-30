@@ -1,0 +1,144 @@
+/* Log or edit one visit to a café: the day, stars, a note and up to six
+   photos. Photos are prepared like cup photos (a 320 square thumbnail that
+   every device syncs, a 1280 full size fetched when opened). */
+
+import {
+  blankVisit, saveVisit, removeVisit, visitPhotoURL, VISIT_PHOTOS_MAX,
+} from '../store.js';
+import { h, esc, icon, stars, bindStars, toast, confirmSheet, sheet } from '../ui.js';
+import { brewVariants } from '../imaging.js';
+
+export function visitSheet(cafe, existing, onDone) {
+  const isNew = !existing;
+  const visit = existing ? { ...existing, photos: (existing.photos || []).slice() } : blankVisit(cafe.id);
+  let rating = Number(visit.rating) || 0;
+  const added = [];        // { thumb, full, url } not stored yet
+  const urls = [];
+
+  return sheet(isNew ? 'Log a visit' : 'Edit visit', (close) => {
+    const node = h(`<div>
+      <div style="font-size:13.5px;color:var(--tan);font-weight:550;line-height:1.35;margin:-2px 0 16px;padding-top:2px">
+        ${esc(cafe.name || 'Untitled')}
+      </div>
+      <div class="field">
+        <label for="v-date">Date</label>
+        <input id="v-date" type="date" data-date value="${esc(visit.visited_on || '')}">
+      </div>
+      <div class="field">
+        <label>Rating</label>
+        <div data-stars>${stars(rating, { size: 'lg', interactive: true })}</div>
+      </div>
+      <div class="field">
+        <label>Photos</label>
+        <div class="visit-photos edit" data-photos></div>
+        <input type="file" accept="image/*" multiple hidden data-file>
+        <div class="hint" data-imgstatus></div>
+      </div>
+      <div class="field">
+        <label for="v-notes">Note</label>
+        <textarea id="v-notes" data-notes placeholder="What you had, who you went with…">${esc(visit.notes || '')}</textarea>
+      </div>
+      <div class="hint" data-status style="color:#E9A08E"></div>
+      <button class="btn-primary btn-block" data-save>${isNew ? 'Save visit' : 'Save changes'}</button>
+      ${isNew ? '' : `<button class="btn btn-block btn-danger" data-del style="margin-top:10px">Delete visit</button>`}
+    </div>`);
+
+    const starBox = node.querySelector('[data-stars]');
+    bindStars(starBox, v => {
+      rating = rating === v ? 0 : v;
+      starBox.innerHTML = stars(rating, { size: 'lg', interactive: true });
+    });
+
+    const grid = node.querySelector('[data-photos]');
+    const fileEl = node.querySelector('[data-file]');
+    const imgStatus = node.querySelector('[data-imgstatus]');
+    const count = () => visit.photos.length + added.length;
+
+    function paint() {
+      const tiles = [
+        ...visit.photos.map((p, i) => `<div class="vp" data-kept="${i}">
+            <img data-pid="${esc(p.id)}" alt="">
+            <button type="button" class="vp-x" data-unkeep="${i}" aria-label="Remove photo">&times;</button></div>`),
+        ...added.map((p, i) => `<div class="vp"><img src="${p.url}" alt="">
+            <button type="button" class="vp-x" data-unadd="${i}" aria-label="Remove photo">&times;</button></div>`),
+      ];
+      if (count() < VISIT_PHOTOS_MAX) {
+        tiles.push(`<button type="button" class="vp vp-add" data-pick aria-label="Add photos">${icon('camera')}<span>Add</span></button>`);
+      }
+      grid.innerHTML = tiles.join('');
+      visit.photos.forEach(async (p) => {
+        const url = await visitPhotoURL(visit, p, 'thumb');
+        const img = grid.querySelector(`img[data-pid="${p.id}"]`);
+        if (url && img) img.src = url;
+      });
+    }
+    paint();
+
+    grid.addEventListener('click', (e) => {
+      if (e.target.closest('[data-pick]')) { fileEl.click(); return; }
+      const k = e.target.closest('[data-unkeep]');
+      if (k) { visit.photos.splice(Number(k.dataset.unkeep), 1); paint(); return; }
+      const a = e.target.closest('[data-unadd]');
+      if (a) { const [gone] = added.splice(Number(a.dataset.unadd), 1); URL.revokeObjectURL(gone.url); paint(); }
+    });
+
+    fileEl.onchange = async () => {
+      const files = [...(fileEl.files || [])];
+      fileEl.value = '';
+      if (!files.length) return;
+      const room = VISIT_PHOTOS_MAX - count();
+      if (files.length > room) toast(`Up to ${VISIT_PHOTOS_MAX} photos a visit`);
+      imgStatus.innerHTML = '<span class="busy"><span class="spinner"></span>Preparing…</span>';
+      for (const file of files.slice(0, room)) {
+        try {
+          const v = await brewVariants(file);
+          const url = URL.createObjectURL(v.thumb);
+          urls.push(url);
+          added.push({ ...v, url });
+        } catch (err) {
+          toast(err.message || 'Could not read a photo');
+        }
+      }
+      imgStatus.textContent = '';
+      paint();
+    };
+
+    node.querySelector('[data-del]')?.addEventListener('click', async () => {
+      if (!await confirmSheet('Delete this visit?', 'Its photos and note will be removed.')) return;
+      await removeVisit(visit.id);
+      close();
+      toast('Visit deleted');
+      onDone && onDone();
+    });
+
+    node.querySelector('[data-save]').onclick = async (e) => {
+      const btn = e.currentTarget;
+      visit.visited_on = node.querySelector('[data-date]').value;
+      if (!visit.visited_on) { toast('Pick the day you went'); return; }
+      visit.rating = rating;
+      visit.notes = node.querySelector('[data-notes]').value;
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner"></span>Saving…';
+      try {
+        await saveVisit(visit, added);
+        urls.forEach(u => URL.revokeObjectURL(u));
+        close();
+        toast(isNew ? 'Visit logged' : 'Visit saved');
+        onDone && onDone();
+      } catch (err) {
+        node.querySelector('[data-status]').textContent = err.message || 'Could not save that';
+        btn.disabled = false;
+        btn.textContent = isNew ? 'Save visit' : 'Save changes';
+      }
+    };
+
+    return node;
+  });
+}
+
+/** A photo filling a sheet. */
+export async function showVisitPhoto(visit, photo) {
+  const url = await visitPhotoURL(visit, photo, 'full');
+  if (!url) return;
+  sheet('', () => h(`<div class="visit-photo-full"><img src="${url}" alt=""></div>`));
+}

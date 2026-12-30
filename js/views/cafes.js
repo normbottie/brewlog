@@ -1,6 +1,6 @@
 /* Cafes — map, list, star ratings. */
 
-import { listCafes, saveCafe, blankCafe, membersById, sharingMembers, isForeign, isWishlist } from '../store.js';
+import { listCafes, saveCafe, blankCafe, membersById, sharingMembers, isForeign, isWishlist, saveVisit, blankVisit } from '../store.js';
 import { h, esc, icon, stars, empty, sheet, toast, bindStars, ownerBadge, memberColor } from '../ui.js';
 import { nearbyCafes, searchPlacesByName, locate, formatDistance, distanceMeters, addressAt, googleDetails } from '../places.js';
 import { clusterLayer } from '../cluster.js';
@@ -658,7 +658,7 @@ export function addCafeSheet(seed, cafes, onDone, { back } = {}) {
         <div style="flex:1;min-width:0">
           <div style="font-weight:600;font-size:15px">Want to go</div>
           <div class="hint" style="margin:2px 0 0">
-            Somewhere to try. It moves to your visited list once you rate it.
+            Somewhere to try. It moves to your visited list once you log a visit.
           </div>
         </div>
         <input type="checkbox" data-want>
@@ -753,6 +753,8 @@ export function addCafeSheet(seed, cafes, onDone, { back } = {}) {
       cafe.visited_on = wantEl.checked ? '' : (cafe.visited_on || new Date().toISOString().slice(0, 10));
       if (!cafe.name) { toast('Give the café a name'); return; }
       await saveCafe(cafe);
+      // rating it here is its first visit
+      if (!wantEl.checked) await saveVisit({ ...blankVisit(cafe.id), visited_on: cafe.visited_on, rating: cafe.rating });
       cafes.unshift(cafe);
       close();
       toast(wantEl.checked ? 'Added to Want to go' : 'Café saved');

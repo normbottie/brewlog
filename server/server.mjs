@@ -41,7 +41,7 @@ const PLACES_MONTHLY_CAP = {
   details: Number(process.env.GOOGLE_PLACES_MONTHLY_DETAILS_CAP || 9000),
 };
 const BUCKET = 'bag-images';
-const ROW_TABLES = new Set(['beans', 'cafes', 'brews']);
+const ROW_TABLES = new Set(['beans', 'cafes', 'brews', 'visits']);
 const MAX_JSON = 5 * 1024 * 1024;
 const MAX_IMAGE = 10 * 1024 * 1024;
 const MAX_GEMINI = 40 * 1024 * 1024;
@@ -104,6 +104,36 @@ function tx(fn) {
   db.exec('begin immediate');
   try { const r = fn(); db.exec('commit'); return r; }
   catch (err) { db.exec('rollback'); throw err; }
+}
+
+/* A café used to hold one visit (visited_on + rating), so a second visit
+   overwrote the first. Visits are their own rows now; once, give every café
+   that was rated or visited the visit it already described. The café keeps
+   those two fields as a summary of its latest visit, so older app versions
+   still show something. */
+export function migrateVisits() {
+  if (db.prepare(`select 1 from meta where k = 'migrated:visits'`).get()) return 0;
+  let n = 0;
+  tx(() => {
+    const has = db.prepare(`select 1 from rows where tbl = 'visits' and id = ?`);
+    const put = db.prepare(`insert into rows (tbl, id, user_id, updated_at, data) values ('visits', ?, ?, ?, ?)`);
+    for (const r of db.prepare(`select id, user_id, data from rows where tbl = 'cafes'`).all()) {
+      const c = JSON.parse(r.data);
+      const rating = Number(c.rating) || 0;
+      if (c.deleted || (!c.visited_on && !rating)) continue;
+      const id = `${r.id}-v1`.slice(0, 64);
+      if (has.get(id)) continue;
+      const on = /^\d{4}-\d{2}-\d{2}$/.test(c.visited_on || '') ? c.visited_on : String(c.created_at || stamp()).slice(0, 10);
+      const at = stamp();
+      put.run(id, r.user_id, at, JSON.stringify({
+        id, user_id: r.user_id, cafe_id: r.id, visited_on: on, rating, notes: '', photos: [],
+        migrated: true, created_at: `${on}T12:00:00.000Z`, updated_at: at, deleted: false,
+      }));
+      n++;
+    }
+    db.prepare(`insert into meta (k, v) values ('migrated:visits', ?)`).run(stamp());
+  });
+  return n;
 }
 
 /* --------------------------------------------------------------- users -- */
@@ -895,6 +925,8 @@ const server = http.createServer(async (req, res) => {
 });
 
 if (process.argv[1] && import.meta.url.endsWith(path.basename(process.argv[1]))) {
+  const moved = migrateVisits();
+  if (moved) console.log(`[api] gave ${moved} cafés their first visit row`);
   server.listen(PORT, () => {
     console.log(`[api] listening on :${PORT}, data in ${DATA_DIR}, Access ${accessConfigured ? 'on' : 'NOT CONFIGURED (all requests refused)'}`);
   });

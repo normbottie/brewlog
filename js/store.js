@@ -99,7 +99,7 @@ export function blankCafe() {
     lng: null,
     rating: 0,
     notes: '',
-    visited_on: new Date().toISOString().slice(0, 10),
+    visited_on: localDay(),
     created_at: now(),
     updated_at: now(),
     deleted: false,
@@ -243,6 +243,7 @@ export async function removeCafe(id) {
   if (!c) return;
   c.deleted = true;
   await save('cafes', c);
+  for (const v of await listVisits(id)) if (canEdit(v)) await removeVisit(v.id);
 }
 
 /* ---- images -------------------------------------------------------- */
@@ -529,6 +530,142 @@ export async function brewImageURL(brew, size = 'thumb') {
   releaseBrewURL(brew.id);
   const url = URL.createObjectURL(blob);
   brewURLs.set(brew.id, { url, src, size });
+  return url;
+}
+
+
+/* ---- café visits ------------------------------------------------------
+ * A visit is its own row: when, stars, a note and up to six photos. The café
+ * keeps `visited_on` and `rating` as a summary of its latest visit, written
+ * here whenever a visit changes, so the lists, the map and older app
+ * versions read them as before. A café with no visits is a Want to go. */
+
+export const VISIT_PHOTOS_MAX = 6;
+
+export function blankVisit(cafeId) {
+  return {
+    id: uid(),
+    cafe_id: cafeId,
+    visited_on: localDay(),
+    rating: 0,
+    notes: '',
+    photos: [],
+    created_at: now(),
+    updated_at: now(),
+    deleted: false,
+  };
+}
+
+/** Today as YYYY-MM-DD in local time (toISOString would give UTC's day). */
+export function localDay(d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+const byVisitDate = (a, b) => (b.visited_on || '').localeCompare(a.visited_on || '')
+  || (b.created_at || '').localeCompare(a.created_at || '');
+
+/** A café's visits, newest first. */
+export async function listVisits(cafeId) {
+  return (await idb.all('visits'))
+    .filter(v => !v.deleted && v.cafe_id === cafeId)
+    .sort(byVisitDate);
+}
+export const getVisit = (id) => idb.get('visits', id);
+export async function allVisits() {
+  return (await idb.all('visits')).filter(v => !v.deleted);
+}
+
+/* Write the café's summary from its visits. */
+async function summarizeCafe(cafeId) {
+  const cafe = await getCafe(cafeId);
+  if (!cafe || cafe.deleted || !canEdit(cafe)) return;
+  const [latest] = await listVisits(cafeId);
+  const visited_on = latest?.visited_on || '';
+  const rating = latest ? Number(latest.rating) || 0 : 0;
+  if (cafe.visited_on === visited_on && Number(cafe.rating || 0) === rating) return;
+  cafe.visited_on = visited_on;
+  cafe.rating = rating;
+  await save('cafes', cafe);
+}
+
+export const visitPhotoKey = (visitId, pid, size) => `visit:${visitId}:${pid}:${size}`;
+
+/**
+ * Save a visit. `added` are new photos ({ thumb, full } blobs from
+ * brewVariants), stored here and uploaded by the next sync.
+ */
+export async function saveVisit(visit, added = []) {
+  const photos = (visit.photos || []).slice();
+  for (const p of added) {
+    if (photos.length >= VISIT_PHOTOS_MAX) break;
+    const pid = uid().replace(/-/g, '').slice(0, 10);
+    await putBlob(visitPhotoKey(visit.id, pid, 'thumb'), p.thumb);
+    if (p.full) await putBlob(visitPhotoKey(visit.id, pid, 'full'), p.full);
+    photos.push({ id: pid });
+  }
+  visit.photos = photos;
+  if (photos.some(p => !p.thumb_url)) visit._imgDirty = true;
+  await save('visits', visit);
+  await summarizeCafe(visit.cafe_id);
+  document.dispatchEvent(new CustomEvent('brewlog:data'));
+  return visit;
+}
+
+export async function removeVisit(id) {
+  const v = await getVisit(id);
+  if (!v) return;
+  v.deleted = true;
+  delete v._imgDirty;
+  await save('visits', v);
+  for (const p of v.photos || []) {
+    await delBlob(visitPhotoKey(v.id, p.id, 'thumb'));
+    await delBlob(visitPhotoKey(v.id, p.id, 'full'));
+  }
+  await summarizeCafe(v.cafe_id);
+  document.dispatchEvent(new CustomEvent('brewlog:data'));
+}
+
+async function uploadVisitPhotos(v, owner) {
+  const folder = v.user_id || owner;
+  for (const p of v.photos || []) {
+    if (p.thumb_url) continue;
+    const thumb = await getBlob(visitPhotoKey(v.id, p.id, 'thumb'));
+    if (!thumb) continue;   // gone from this device: the row keeps a frame nobody can fill
+    const ver = Date.now().toString(36);
+    const t = await sb.uploadImage(`${folder}/visit-${v.id}-${p.id}-t.jpg`, thumb);
+    const full = await getBlob(visitPhotoKey(v.id, p.id, 'full'));
+    const f = full ? await sb.uploadImage(`${folder}/visit-${v.id}-${p.id}.jpg`, full) : null;
+    p.thumb_url = `${t}?v=${ver}`;
+    await metaSet(`src:${visitPhotoKey(v.id, p.id, 'thumb')}`, p.thumb_url);
+    if (f) {
+      p.image_url = `${f}?v=${ver}`;
+      await metaSet(`src:${visitPhotoKey(v.id, p.id, 'full')}`, p.image_url);
+    }
+  }
+  v.photos = (v.photos || []).filter(p => p.thumb_url);   // drop frames with no photo behind them
+}
+
+const photoURLs = new Map();   // blob key -> { url, src }
+
+/** Object URL for one visit photo; the full size falls back to the thumbnail. */
+export async function visitPhotoURL(visit, photo, size = 'thumb') {
+  const src = (size === 'full' ? photo.image_url : photo.thumb_url) || '';
+  const key = visitPhotoKey(visit.id, photo.id, size);
+  const cached = photoURLs.get(key);
+  if (cached && cached.src === src) return cached.url;
+  let blob = await getBlob(key);
+  if (blob && src && (await metaGet(`src:${key}`, null)) !== src) blob = null;
+  if (!blob && src) {
+    try {
+      blob = await sb.downloadImage(src);
+      try { await putBlob(key, blob); await metaSet(`src:${key}`, src); } catch {}
+    } catch { blob = null; }
+  }
+  if (!blob) return size === 'full' ? visitPhotoURL(visit, photo, 'thumb') : null;
+  if (cached) URL.revokeObjectURL(cached.url);
+  const url = URL.createObjectURL(blob);
+  photoURLs.set(key, { url, src });
   return url;
 }
 
@@ -908,8 +1045,7 @@ export async function sync() {
       .map(p => p.user_id).sort().join(',');
     const rosterChanged = (await metaGet('sync:roster', null)) !== roster;
     if (rosterChanged) {
-      await metaSet('sync:beans', null);
-      await metaSet('sync:cafes', null);
+      for (const t of TABLES) await metaSet(`sync:${t}`, null);
       await metaSet('sync:roster', roster);
     }
 
@@ -933,7 +1069,7 @@ export async function sync() {
        rest of the sync still runs and the message can name them. */
     const refused = [];
 
-    for (const table of ['beans', 'cafes', 'brews']) {
+    for (const table of TABLES) {
       /* --- push --- */
       const local = await idb.all(table);
       // admins edit other members' entries, so those have to push too
@@ -997,6 +1133,18 @@ export async function sync() {
             delete b._imgDirty;
           } catch { /* retry next round */ }
         }
+      }
+
+      if (table === 'visits') {
+        /* A visit goes up only once all its photos have: the row names them,
+           and another device would otherwise show empty frames. */
+        for (const v of dirty.filter(r => r._imgDirty)) {
+          try {
+            await uploadVisitPhotos(v, owner);
+            delete v._imgDirty;
+          } catch { /* retry next round */ }
+        }
+        for (let i = dirty.length - 1; i >= 0; i--) if (dirty[i]._imgDirty) dirty.splice(i, 1);
       }
 
       if (dirty.length) {
@@ -1096,7 +1244,7 @@ onAuthChange(async (s) => {
 
 export const BACKUP_VERSION = 2;
 
-const TABLES = ['beans', 'cafes', 'brews'];
+const TABLES = ['beans', 'cafes', 'brews', 'visits'];
 
 /** Local-only bookkeeping that must not travel in a backup file. */
 function clean(row) {
@@ -1149,6 +1297,7 @@ export async function exportBackup(onProgress) {
   const keys = await idb.keys('blobs');
   let written = 0, bytes = 0;
   for (const key of keys) {
+    if (String(key).startsWith('visit:')) continue;   // visit photos live on the server
     const blob = await getBlob(key);
     if (!blob) continue;
     const fragment = (written ? ',' : '') + JSON.stringify({
@@ -1226,6 +1375,7 @@ export async function importBackup(input, onProgress) {
     const b = blobs[i];
     if (!b?.key || !b?.data) continue;
     const [kind, id = ''] = String(b.key).split(':');
+    if (kind === 'visit') continue;
     const table = kind === 'brew' ? 'brews' : 'beans';
     /* Don't let an old photo land on a row the merge above just refused —
        that would pair today's notes with last month's picture. */
