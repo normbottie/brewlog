@@ -1290,6 +1290,10 @@ a.cafe-row:active { transform: scale(.988); }
    scroll on to the page. */
 .sheet-backdrop { touch-action: none; overscroll-behavior: contain; }
 .sheet-body { touch-action: pan-y; }
+/* Contents fit: no vertical panning at all (sideways rows of photos still slide). */
+.sheet-body.fits { overflow-y: hidden; touch-action: pan-x; }
+.sheet .grabber, .sheet .sheet-head { touch-action: none; }
+.visit-photo-full img { -webkit-touch-callout: none; -webkit-user-drag: none; user-select: none; touch-action: pan-x; }
 .sheet .grabber { flex: 0 0 auto; }
 .sheet-body {
   flex: 1 1 auto; min-height: 0;

@@ -219,9 +219,11 @@ export function sheet(title, render) {
     <div class="sheet-body"></div></div></div>`);
   const sheetEl = backdrop.querySelector('.sheet');
   let closed = false;
+  let ro = null;
   const close = () => {
     if (closed) return;
     closed = true;
+    ro?.disconnect();
     // unpin right away (not after the fade), so a sheet that closes and then
     // navigates doesn't have the old scroll position applied to the new page
     if (--openSheets === 0) { document.body.classList.remove('sheet-open'); unlockPage(); }
@@ -270,6 +272,14 @@ export function sheet(title, render) {
   const content = render(close);
   if (typeof content === 'string') body.innerHTML = content;
   else if (content) body.appendChild(content);
+  /* A sheet whose contents fit (a photo, a short form) has nothing to scroll,
+     so tell iOS up front that it doesn't pan vertically at all. Blocking the
+     gesture from script comes too late once iOS has started scrolling the
+     page behind. */
+  const fit = () => body.classList.toggle('fits', body.scrollHeight <= body.clientHeight + 1);
+  ro = typeof ResizeObserver === 'function' ? new ResizeObserver(fit) : null;
+  if (ro) { ro.observe(body); for (const el of body.children) ro.observe(el); }
+  body.addEventListener('load', fit, true);   // images change the height as they arrive
   backdrop.addEventListener('click', e => { if (e.target === backdrop) close(); });
   backdrop.querySelector('[data-close]').addEventListener('click', close);
   const onKey = (e) => { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onKey); } };
