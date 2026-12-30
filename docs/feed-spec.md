@@ -129,3 +129,8 @@ the server checks the card exists, is visible to the person hearting, and sets `
 - A new comment notifies the card's owner and everyone else who has commented on it, never its author:
   "Micah on your visit to Ray's Cafe: “Ooh, which cortado?”". Heart and comment notifications open the post.
 - A sync while the post is open redraws only the thread, so a half-typed comment stays.
+
+## Order of backdated posts (Norm, 2026-12-30)
+
+Posts sit where they were posted, since that's when they're news. A visit logged for an earlier day shows
+"Visited Sun, Dec 20" on its card. Brews logged for an earlier day stay on that day (a stack is one day's shots).

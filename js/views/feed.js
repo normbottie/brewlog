@@ -12,7 +12,7 @@ import { h, esc, icon, stars, ownerBadge, empty, goBack, toast, confirmSheet } f
 import { thumbIcon } from './brew-sheet.js';
 import { radarMini } from '../radar.js';
 import { showVisitPhoto } from './visit-sheet.js';
-import { buildFeed, ago } from '../feed.js';
+import { buildFeed, ago, localDayOf } from '../feed.js';
 
 const PAGE = 30;
 const state = { shown: PAGE, open: new Set() };
@@ -61,6 +61,13 @@ function brewRow(b) {
   </a>`;
 }
 
+function visitDay(day, now) {
+  const d = new Date(`${day}T12:00:00`);
+  return d.toLocaleDateString(undefined, d.getFullYear() === now.getFullYear()
+    ? { weekday: 'short', month: 'short', day: 'numeric' }
+    : { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
 function body(card, forceOpen = false) {
   if (card.kind === 'brews') {
     const brews = card.brews;
@@ -92,7 +99,11 @@ function body(card, forceOpen = false) {
   }
   if (card.kind === 'visit') {
     const v = card.visit;
-    return `${Number(v.rating) ? `<div class="fc-stars">${stars(Number(v.rating))}</div>` : ''}
+    /* Posts sit where they were posted (that's when they're news); a visit
+       logged later says when it really was. */
+    const when = v.visited_on && v.visited_on !== localDayOf(card.at)
+      ? `<div class="fc-when">${icon('calendar')}Visited ${esc(visitDay(v.visited_on, card.at))}</div>` : '';
+    return `${when}${Number(v.rating) ? `<div class="fc-stars">${stars(Number(v.rating))}</div>` : ''}
       ${v.notes ? `<div class="fc-note">${esc(v.notes)}</div>` : ''}
       ${v.photos?.length ? `<div class="fc-photos n${Math.min(v.photos.length, 4)}">${v.photos.slice(0, 4).map((p, i) =>
         `<button type="button" class="fc-ph" data-vphoto="${esc(v.id)}:${esc(p.id)}"><img data-vimg="${esc(v.id)}:${esc(p.id)}" data-size="${i === 0 ? 'full' : 'thumb'}" alt="">
@@ -110,6 +121,9 @@ export async function render(root, postKey = null) {
     listBeans({ shared: true }), listCafes({ shared: true }), idb.all('brews'), allVisits(),
   ]);
   const all = buildFeed({ beans, cafes, brews, visits });
+  const me_ = userId();
+  // rows logged here and not yet synced have no owner yet: they're yours
+  all.forEach(c => { if (!c.user_id) c.user_id = me_; });
   const cards = postKey ? all.filter(c => c.key === postKey) : all;
   const hearts = await heartsByCard();
   let comments = await commentsByCard();

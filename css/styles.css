@@ -1668,3 +1668,5 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 .comment-form { display: flex; gap: 9px; align-items: flex-end; margin-top: 12px; }
 .comment-form textarea { flex: 1; min-height: 44px; max-height: 160px; resize: none; padding: 11px 13px; line-height: 1.35; }
 .comment-form button { flex: 0 0 auto; min-height: 44px; padding: 0 18px; }
+.fc-when { display: inline-flex; align-items: center; gap: 6px; margin-top: 9px; font-size: 13px; color: var(--tan-bright); font-weight: 600; }
+.fc-when svg { width: 15px; height: 15px; }
