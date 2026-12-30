@@ -6,7 +6,7 @@
    the cache swapped over, so a page never loads half old, half new modules.
    If anything changed, open pages are told and offer a reload. */
 
-const VERSION = 'brewlog-v25';
+const VERSION = 'brewlog-v26';
 const SHELL = `${VERSION}-shell`;
 
 const SHELL_FILES = [
@@ -39,6 +39,7 @@ const SHELL_FILES = [
   './js/views/visit-sheet.js',
   './js/views/feed.js',
   './js/feed.js',
+  './js/push.js',
   './js/views/shot-chart.js',
   './js/views/roaster.js',
   './js/views/settings.js',
@@ -176,4 +177,28 @@ self.addEventListener('fetch', (e) => {
   }
 
   e.respondWith(networkFirst(request));
+});
+
+/* Someone hearted what you logged (server/push.mjs). */
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch {}
+  e.waitUntil(self.registration.showNotification(d.title || 'Brewlog', {
+    body: d.body || '', tag: d.tag || undefined, icon: './icons/icon-192.png', badge: './icons/icon-192.png',
+    data: { url: d.url || '#/feed' },
+  }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const hash = (e.notification.data && e.notification.data.url) || '#/feed';
+  const target = new URL(self.registration.scope);
+  target.hash = hash;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => {
+    for (const c of cs) {
+      if ('navigate' in c && c.url.startsWith(self.registration.scope)) {
+        return c.focus().then(() => c.navigate(target.href)).catch(() => c.focus());
+      }
+    }
+    return self.clients.openWindow(target.href);
+  }));
 });

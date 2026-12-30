@@ -16,6 +16,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { vapidKeys, sendPush } from './push.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { identify, configured as accessConfigured } from './access.mjs';
 
@@ -41,7 +42,7 @@ const PLACES_MONTHLY_CAP = {
   details: Number(process.env.GOOGLE_PLACES_MONTHLY_DETAILS_CAP || 9000),
 };
 const BUCKET = 'bag-images';
-const ROW_TABLES = new Set(['beans', 'cafes', 'brews', 'visits']);
+const ROW_TABLES = new Set(['beans', 'cafes', 'brews', 'visits', 'hearts']);
 const MAX_JSON = 5 * 1024 * 1024;
 const MAX_IMAGE = 10 * 1024 * 1024;
 const MAX_GEMINI = 40 * 1024 * 1024;
@@ -83,6 +84,13 @@ db.exec(`
     updated_at text not null
   );
   create table if not exists meta (k text primary key, v text not null);
+  create table if not exists push_subs (
+    endpoint   text primary key,
+    user_id    text not null,
+    sub        text not null,
+    ua         text not null default '',
+    created_at text not null
+  );
 `);
 
 /* Signing secret for short-lived image links; kept so links survive restarts. */
@@ -249,8 +257,11 @@ function selectRows(me, table, params) {
   const shared = sharers();
   const out = [];
   for (const r of rows) {
-    if (!canRead(me, r.user_id, shared)) continue;
-    out.push(JSON.parse(r.data));
+    const data = JSON.parse(r.data);
+    // a heart is seen by whoever can see the card it is on
+    const owner = table === 'hearts' ? data.card_owner : r.user_id;
+    if (!canRead(me, owner, shared) && r.user_id !== me.id) continue;
+    out.push(data);
     if (out.length >= limit) break;
   }
   return out;
@@ -269,7 +280,9 @@ function upsertRows(me, table, body) {
     if (!canWrite(me, owner) || (row.user_id && row.user_id !== owner && !me.admin)) {
       throw new HttpError(403, `new row violates row-level security policy for table "${table}"`, '42501');
     }
-    plan.push({ row, existing: existing ? JSON.parse(existing.data) : null, owner });
+    const prior = existing ? JSON.parse(existing.data) : null;
+    if (table === 'hearts') checkHeart(me, row, owner, prior);
+    plan.push({ row, existing: prior, owner });
   }
   tx(() => {
     const put = db.prepare(`insert into rows (tbl, id, user_id, updated_at, data) values (?, ?, ?, ?, ?)
@@ -287,6 +300,108 @@ function upsertRows(me, table, body) {
       put.run(table, merged.id, owner, at, JSON.stringify(merged));
     }
   });
+  if (table === 'hearts') {
+    for (const { row, existing, owner } of plan) {
+      const fresh = !row.deleted && (!existing || existing.deleted);
+      if (fresh && row.card_owner !== owner) notifyHeart(owner, row).catch(err => console.error('[push]', err.message));
+    }
+  }
+}
+
+/* ------------------------------------------------------------- hearts -- */
+
+/* card keys (js/feed.js): bean:<id>, visit:<id>, wish:<cafe id>, brews:<first brew id> */
+const CARD_TABLE = { bean: 'beans', visit: 'visits', wish: 'cafes', brews: 'brews' };
+
+function cardRow(card) {
+  const m = /^(bean|visit|wish|brews):([A-Za-z0-9-]{1,64})$/.exec(String(card || ''));
+  if (!m) return null;
+  const r = db.prepare('select user_id, data from rows where tbl = ? and id = ?').get(CARD_TABLE[m[1]], m[2]);
+  return r && { kind: m[1], owner: r.user_id, data: JSON.parse(r.data) };
+}
+
+/* The card must exist and be visible to whoever hearts it, and card_owner is
+   what the server says, never what the client claims: it decides who may read the heart. */
+function checkHeart(me, row, owner, prior) {
+  if (owner !== me.id && !me.admin) throw new HttpError(403, 'You can only heart as yourself', '42501');
+  if (prior) {
+    // a heart stays on the card it was made for; taking it back needs no other check
+    row.card = prior.card;
+    row.card_owner = prior.card_owner;
+    if (row.deleted) return;
+  }
+  const c = cardRow(row.card);
+  if (!c) throw new HttpError(400, 'That card does not exist');
+  if (!canRead(me, c.owner, sharers())) throw new HttpError(403, 'Not allowed to see that card', '42501');
+  row.card_owner = c.owner;
+}
+
+const PUSH_SUBJECT = process.env.PUSH_SUBJECT || 'https://family.norm.network';
+let vapid = null;
+const getVapid = () => (vapid ||= vapidKeys(db));
+
+function cardWords(c) {
+  const d = c.data;
+  if (c.kind === 'bean') return `your new bag ${d.name ? `“${d.name}”` : ''}`.trim();
+  if (c.kind === 'brews') {
+    const bean = db.prepare(`select data from rows where tbl = 'beans' and id = ?`).get(d.bean_id);
+    const name = bean ? JSON.parse(bean.data).name : '';
+    return name ? `your ${name} brew` : 'your brew';
+  }
+  const cafe = c.kind === 'wish' ? d : (() => {
+    const r = db.prepare(`select data from rows where tbl = 'cafes' and id = ?`).get(d.cafe_id);
+    return r ? JSON.parse(r.data) : {};
+  })();
+  return c.kind === 'wish' ? `your want-to-go ${cafe.name || 'café'}` : `your visit to ${cafe.name || 'a café'}`;
+}
+
+export const pushLog = [];   // what was sent, for the tests
+export async function notifyHeart(fromId, row, { fetchImpl } = {}) {
+  const c = cardRow(row.card);
+  if (!c || c.owner === fromId) return 0;
+  const from = getProfile(fromId)?.display_name || 'Someone';
+  const data = { title: 'Brewlog', body: `${from} ❤️ ${cardWords(c)}`, tag: `heart:${row.card}`, url: '#/feed' };
+  const subs = db.prepare('select endpoint, sub from push_subs where user_id = ?').all(c.owner);
+  pushLog.push({ to: c.owner, data, subs: subs.length });
+  let sent = 0;
+  for (const s of subs) {
+    try {
+      const status = await sendPush(JSON.parse(s.sub), data, getVapid(), { subject: PUSH_SUBJECT, fetchImpl });
+      if (status === 404 || status === 410) db.prepare('delete from push_subs where endpoint = ?').run(s.endpoint);
+      else if (status < 300) sent++;
+      else console.warn('[push]', status, new URL(s.endpoint).host);
+    } catch (err) { console.warn('[push]', err.message); }
+  }
+  return sent;
+}
+
+async function handlePush(req, res, me, what) {
+  if (what === 'key' && req.method === 'GET') return send(res, 200, { key: getVapid().publicKey });
+  if (req.method !== 'POST') throw new HttpError(405, 'Method not allowed');
+  const body = await readJSON(req);
+  if (what === 'subscribe') {
+    const sub = body?.sub;
+    if (!sub || !/^https:\/\//.test(sub.endpoint || '') || !sub.keys?.p256dh || !sub.keys?.auth) {
+      throw new HttpError(400, 'Not a push subscription');
+    }
+    db.prepare(`insert into push_subs (endpoint, user_id, sub, ua, created_at) values (?, ?, ?, ?, ?)
+      on conflict (endpoint) do update set user_id = excluded.user_id, sub = excluded.sub, ua = excluded.ua`)
+      .run(sub.endpoint, me.id, JSON.stringify({ endpoint: sub.endpoint, keys: sub.keys }),
+        String(req.headers['user-agent'] || '').slice(0, 200), stamp());
+    return send(res, 200, { ok: true });
+  }
+  if (what === 'unsubscribe') {
+    db.prepare('delete from push_subs where endpoint = ? and user_id = ?').run(String(body?.endpoint || ''), me.id);
+    return send(res, 200, { ok: true });
+  }
+  if (what === 'test') {
+    const s = db.prepare('select sub from push_subs where endpoint = ? and user_id = ?').get(String(body?.endpoint || ''), me.id);
+    if (!s) throw new HttpError(404, 'This device is not subscribed');
+    const status = await sendPush(JSON.parse(s.sub), { title: 'Brewlog', body: 'Notifications are on for this device.', tag: 'test', url: '#/feed' },
+      getVapid(), { subject: PUSH_SUBJECT });
+    return send(res, 200, { status });
+  }
+  throw new HttpError(404, 'Not found');
 }
 
 function deleteRows(me, table, params) {
@@ -905,6 +1020,7 @@ async function route(req, res) {
   if (p.startsWith('/storage/v1/')) return handleStorage(req, res, me, p.slice('/storage/v1/'.length), url.searchParams);
   if (p === '/functions/v1/gemini-proxy') return handleGemini(req, res, me, url.searchParams);
   if (p === '/functions/v1/places') return handlePlaces(req, res, me);
+  if ((m = /^\/functions\/v1\/push\/(key|subscribe|unsubscribe|test)$/.exec(p))) return handlePush(req, res, me, m[1]);
   if (p === '/functions/v1/maps-config' && req.method === 'GET') {
     if (!MAPS_BROWSER_KEY) return send(res, 503, { code: 'maps_off', message: 'No Google Maps key on the server' });
     return send(res, 200, { key: MAPS_BROWSER_KEY, mapId: MAPS_MAP_ID });
@@ -912,7 +1028,7 @@ async function route(req, res) {
   throw new HttpError(404, 'Not found');
 }
 
-const server = http.createServer(async (req, res) => {
+export const server = http.createServer(async (req, res) => {
   try {
     await route(req, res);
   } catch (err) {

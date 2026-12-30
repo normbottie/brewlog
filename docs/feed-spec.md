@@ -1,6 +1,6 @@
 # Feed: spec (draft, 2026-12-30)
 
-Status: **draft for Norm's review.** Nothing is built yet. The open questions are at the end.
+Status: **built 2026-12-30** (visits, the Drip tab, hearts, heart notifications). Norm's answers are under *Decisions*.
 
 ## What it is
 
@@ -89,7 +89,26 @@ nowhere to put photos of a visit.
 3. Hearts.
 4. Polish: empty state, "new since you last looked" divider, pull to refresh.
 
-## Open questions for Norm
+## Decisions (Norm, 2026-12-30)
+
+1. **Where:** a new tab, named **Drip** (Beans · Cafés · Drip · Settings).
+2. **Stacking:** same person, same bag, same local day, *and* each brew within **3 hours** of the one before it.
+   A longer gap starts a new card. Different days are always different cards. The card key is
+   `brews:<id of the stack's first brew>` (not the date, since one day can hold two stacks).
+3. **Want to go:** yes, cards for cafés saved to try. The card goes once the café is visited (its visit card takes over).
+4. **Heart notifications:** yes. Web push from the Brewlog server (`server/push.mjs`, no dependencies), switched on per
+   device in Settings → Notifications. On an iPhone only the Home Screen app can get them. The body reads
+   "Micah ❤️ your Jamaican Blue Mountain brew"; tapping opens Drip. A heart taken back and given again notifies again; a repeat
+   save does not; hearts on your own cards never do.
+5. **Visits:** yes, built as specced. The café keeps `visited_on` and `rating` as a summary of its latest visit, written
+   by the app whenever a visit changes (not worked out on read), so lists, the map and older app versions read them as before.
+   Deleting a café's last visit makes it a Want to go again. Visits can be logged only on cafés you can edit.
+6. **Bianca shots:** all of them, stacked like any brew.
+
+Hearts are stored with a random id (the id format can't hold the card key); the app keeps one per person per card and
+the server checks the card exists, is visible to the person hearting, and sets `card_owner` itself.
+
+## The questions as asked
 
 1. **Where the feed lives:** a new tab (Beans · Cafés · Feed · Settings), or replacing Beans as the first screen?
 2. **Stacking rule:** same person + same bag + same day, OK? Or a rolling window, such as brews less than 3 hours apart?

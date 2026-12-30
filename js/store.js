@@ -669,6 +669,36 @@ export async function visitPhotoURL(visit, photo, size = 'thumb') {
   return url;
 }
 
+/* ---- hearts -------------------------------------------------------------
+ * One row per person per feed card (js/feed.js keys), soft-deleted when taken
+ * back so the server can tell a new heart from a repeat. */
+
+/** card key -> [user_id, ...] of everyone whose heart is on it. */
+export async function heartsByCard() {
+  const out = new Map();
+  for (const h of await idb.all('hearts')) {
+    if (h.deleted || !h.card) continue;
+    if (!out.has(h.card)) out.set(h.card, new Set());
+    out.get(h.card).add(h.user_id || userId());
+  }
+  return new Map([...out].map(([k, v]) => [k, [...v]]));
+}
+
+/** Heart or un-heart a card; resolves to whether it is now hearted. */
+export async function toggleHeart(card, cardOwner) {
+  const me = userId();
+  const mine = (await idb.all('hearts')).filter(h => h.card === card && (!h.user_id || h.user_id === me));
+  const on = mine.find(h => !h.deleted);
+  if (on) {
+    for (const h of mine.filter(x => !x.deleted)) { h.deleted = true; await save('hearts', h); }
+    return false;
+  }
+  const rec = mine[0] || { id: uid(), card, card_owner: cardOwner, created_at: now() };
+  rec.deleted = false;
+  await save('hearts', rec);
+  return true;
+}
+
 /* ---- importing someone else's bag ---------------------------------- */
 
 /* What's printed on the bag comes across; what somebody thought of it does
@@ -977,7 +1007,9 @@ async function purgeUnshared(table) {
   const sharers = new Set(profileCache.filter(p => p.share_log).map(p => p.user_id));
   const rows = await idb.all(table);
   for (const r of rows) {
-    if (r.user_id && r.user_id !== me && !sharers.has(r.user_id)) {
+    // a heart goes with the card it is on: yours stay, whoever gave them
+    const owner = table === 'hearts' ? r.card_owner : r.user_id;
+    if (owner && owner !== me && !sharers.has(owner)) {
       await idb.del(table, r.id);
     }
   }
@@ -1244,7 +1276,7 @@ onAuthChange(async (s) => {
 
 export const BACKUP_VERSION = 2;
 
-const TABLES = ['beans', 'cafes', 'brews', 'visits'];
+const TABLES = ['beans', 'cafes', 'brews', 'visits', 'hearts'];
 
 /** Local-only bookkeeping that must not travel in a backup file. */
 function clean(row) {

@@ -10,6 +10,7 @@ import {
 import { h, esc, toast, confirmSheet, ownerBadge } from '../ui.js';
 import { signIn, signOut, currentUser, isSignedIn, redirectURL } from '../auth.js';
 import { GEMINI_PROXY } from '../config.js';
+import { pushState, enablePush, disablePush, testPush, standalone } from '../push.js';
 import { seedDemoData } from '../seed.js';
 
 /* One member in the admin list. Pending accounts sort to the top and get
@@ -117,6 +118,18 @@ export async function render(root) {
           <button class="btn-primary btn-block" data-signin>Sign in</button>
           <div class="hint" data-authstatus style="margin-top:10px"></div>
         `}
+      </div>
+      </details>
+
+      <details class="fold" data-fold="notify">
+        <summary><span>Notifications</span><span class="fold-note" data-push-note></span></summary>
+      <div class="glass card-pad">
+        <div class="hint" data-push-msg style="margin-bottom:13px">Checking…</div>
+        <div style="display:flex;gap:9px">
+          <button class="btn-primary" style="flex:1" data-push-on hidden>Turn on notifications</button>
+          <button class="btn" style="flex:1" data-push-test hidden>Send a test</button>
+          <button class="btn-danger" data-push-off hidden>Turn off</button>
+        </div>
       </div>
       </details>
 
@@ -450,6 +463,37 @@ export async function render(root) {
       toast(err.message || 'Could not load samples');
       btn.disabled = false; btn.textContent = 'Load sample data';
     }
+  });
+
+  const pushMsg = view.querySelector('[data-push-msg]');
+  const pushNote = view.querySelector('[data-push-note]');
+  const [pOn, pTest, pOff] = ['on', 'test', 'off'].map(k => view.querySelector(`[data-push-${k}]`));
+  async function paintPush(state) {
+    state = state || await pushState().catch(() => 'unsupported');
+    pOn.hidden = pTest.hidden = pOff.hidden = true;
+    pushNote.textContent = state === 'on' ? 'On' : 'Off';
+    if (state === 'unsupported') {
+      pushMsg.textContent = standalone() ? 'This device can’t get notifications from Brewlog.'
+        : 'To get notifications on an iPhone, open Brewlog from your Home Screen (Share → Add to Home Screen) and turn them on there.';
+    } else if (state === 'denied') {
+      pushMsg.textContent = 'Notifications are blocked for Brewlog. Allow them in this device’s settings, then come back.';
+    } else if (state === 'on') {
+      pushMsg.textContent = 'On for this device: you’ll hear when someone hearts something you logged.';
+      pTest.hidden = pOff.hidden = false;
+    } else {
+      pushMsg.textContent = 'Get a notification on this device when someone hearts something you logged.';
+      pOn.hidden = false;
+    }
+  }
+  paintPush();
+  pOn.addEventListener('click', async () => {
+    pOn.disabled = true;
+    try { await paintPush(await enablePush()); } catch (err) { pushMsg.textContent = `Couldn’t turn them on: ${err.message}`; }
+    pOn.disabled = false;
+  });
+  pOff.addEventListener('click', async () => { await paintPush(await disablePush()); toast('Notifications off'); });
+  pTest.addEventListener('click', async () => {
+    try { await testPush(); toast('Sent: it should arrive in a moment'); } catch (err) { toast(err.message); }
   });
 
   root.appendChild(view);

@@ -3,7 +3,7 @@
 
 import {
   listBeans, listCafes, allVisits, membersById, sharingMembers, beanImageURL, brewImageURL,
-  visitPhotoURL, ratedOf, AXES, BREW_VERDICTS,
+  visitPhotoURL, ratedOf, AXES, BREW_VERDICTS, heartsByCard, toggleHeart,
 } from '../store.js';
 import { idb } from '../idb.js';
 import { userId } from '../auth.js';
@@ -106,6 +106,7 @@ export async function render(root) {
     listBeans({ shared: true }), listCafes({ shared: true }), idb.all('brews'), allVisits(),
   ]);
   const cards = buildFeed({ beans, cafes, brews, visits });
+  const hearts = await heartsByCard();
   const members = membersById();
   const me = userId();
   const who = (uid) => members.get(uid)?.display_name || (uid === me ? 'You' : 'Someone');
@@ -130,7 +131,20 @@ export async function render(root) {
         <span class="fc-line">${headline(c, who(c.user_id))}</span>
         <time class="fc-ago" datetime="${c.at.toISOString()}">${esc(ago(c.at, now))}</time></header>
       ${body(c)}
+      ${heartRow(c.key)}
     </article>`;
+
+  function heartRow(key) {
+    const who_ = hearts.get(key) || [];
+    const on = who_.includes(me);
+    const names = [...who_].sort((a, b) => (a === me) - (b === me)).map(u => (u === me ? 'You' : who(u)));
+    return `<footer class="fc-foot">
+      <button type="button" class="heart-btn" data-heart="${esc(key)}" aria-pressed="${on}"
+        aria-label="${on ? 'Take back your heart' : 'Heart this'}">${icon(on ? 'heartFill' : 'heart')}
+        ${who_.length ? `<span class="hc">${who_.length}</span>` : ''}</button>
+      ${names.length ? `<span class="fc-names">${esc(names.join(', '))}</span>` : ''}
+    </footer>`;
+  }
 
   let painted = 0;
   const sentinel = h('<div class="feed-more" aria-hidden="true"></div>');
@@ -152,7 +166,22 @@ export async function render(root) {
   }, { rootMargin: '600px' });
   io.observe(sentinel);
 
-  list.addEventListener('click', (e) => {
+  list.addEventListener('click', async (e) => {
+    const hb = e.target.closest('[data-heart]');
+    if (hb) {
+      const key = hb.dataset.heart;
+      const card = cards.find(c => c.key === key);
+      hb.disabled = true;
+      try {
+        const on = await toggleHeart(key, card?.user_id);
+        const set = new Set(hearts.get(key) || []);
+        on ? set.add(me) : set.delete(me);
+        hearts.set(key, [...set]);
+        hb.closest('.fc-foot').outerHTML = heartRow(key);
+        if (on) list.querySelector(`[data-heart="${CSS.escape(key)}"]`)?.classList.add('pop');
+      } finally { hb.disabled = false; }
+      return;
+    }
     const t = e.target.closest('[data-toggle]');
     if (t) {
       const k = t.dataset.toggle;
