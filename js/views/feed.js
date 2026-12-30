@@ -71,6 +71,11 @@ function visitDay(day, now) {
     : { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+/* One photo: it sits on the left with the post's details beside it, rather
+   than alone with empty space to its right. */
+const split = (photos, details) =>
+  `<div class="fc-split">${photos}<div class="fc-side">${details.trim() ? details : ''}</div></div>`;
+
 function body(card, forceOpen = false) {
   if (card.kind === 'brews') {
     const brews = card.brews;
@@ -79,16 +84,17 @@ function body(card, forceOpen = false) {
     const rated = Object.keys(avg).length;
     const one = brews.length === 1 ? brews[0] : null;
     const open = forceOpen || state.open.has(card.key);
-    return `
-      ${withPhoto.length ? `<div class="fc-photos n${Math.min(withPhoto.length, 4)}">${withPhoto.slice(0, 4).map((b, i) =>
+    const photos = withPhoto.length ? `<div class="fc-photos n${Math.min(withPhoto.length, 4)}">${withPhoto.slice(0, 4).map((b, i) =>
         `<a href="#/brew/${esc(b.id)}" class="fc-ph"><img data-brewimg="${esc(b.id)}" data-size="full" alt="">
-          ${i === 3 && withPhoto.length > 4 ? `<span class="fc-more">+${withPhoto.length - 4}</span>` : ''}</a>`).join('')}</div>` : ''}
-      <div class="fc-meta">
+          ${i === 3 && withPhoto.length > 4 ? `<span class="fc-more">+${withPhoto.length - 4}</span>` : ''}</a>`).join('')}</div>` : '';
+    const details = `<div class="fc-meta">
         <span class="fc-bag">${esc(card.bean.roaster || '')}${one && one.recipe ? `${card.bean.roaster ? ' · ' : ''}${esc(one.recipe)}` : ''}</span>
         <span class="fc-mix">${verdictMix(brews)}</span>
         ${rated ? `<span class="fc-radar" aria-label="Tasting compass">${radarMini(avg, 38)}</span>` : ''}
       </div>
-      ${one?.notes ? `<div class="fc-note">${esc(one.notes)}</div>` : ''}
+      ${one?.notes ? `<div class="fc-note">${esc(one.notes)}</div>` : ''}`;
+    return `
+      ${withPhoto.length === 1 ? split(photos, details) : photos + details}
       ${one ? '' : `<button type="button" class="linky fc-toggle" data-toggle="${esc(card.key)}" aria-expanded="${open}">
           ${open ? 'Hide' : `Show ${count(brews.length, card.espresso ? 'shot' : 'cup', card.espresso ? 'shots' : 'cups')}`}</button>
         <div class="fc-brews" ${open ? '' : 'hidden'}>${brews.map(brewRow).join('')}</div>`}`;
@@ -106,11 +112,12 @@ function body(card, forceOpen = false) {
        logged later says when it really was. */
     const when = state.order === 'posted' && v.visited_on && v.visited_on !== localDayOf(card.at)
       ? `<div class="fc-when">${icon('calendar')}Visited ${esc(visitDay(v.visited_on, card.at))}</div>` : '';
-    return `${when}${Number(v.rating) ? `<div class="fc-stars">${stars(Number(v.rating))}</div>` : ''}
-      ${v.notes ? `<div class="fc-note">${esc(v.notes)}</div>` : ''}
-      ${v.photos?.length ? `<div class="fc-photos n${Math.min(v.photos.length, 4)}">${v.photos.slice(0, 4).map((p, i) =>
+    const details = `${when}${Number(v.rating) ? `<div class="fc-stars">${stars(Number(v.rating))}</div>` : ''}
+      ${v.notes ? `<div class="fc-note">${esc(v.notes)}</div>` : ''}`;
+    const photos = v.photos?.length ? `<div class="fc-photos n${Math.min(v.photos.length, 4)}">${v.photos.slice(0, 4).map((p, i) =>
         `<button type="button" class="fc-ph" data-vphoto="${esc(v.id)}:${esc(p.id)}"><img data-vimg="${esc(v.id)}:${esc(p.id)}" data-size="full" alt="">
-          ${i === 3 && v.photos.length > 4 ? `<span class="fc-more">+${v.photos.length - 4}</span>` : ''}</button>`).join('')}</div>` : ''}
+          ${i === 3 && v.photos.length > 4 ? `<span class="fc-more">+${v.photos.length - 4}</span>` : ''}</button>`).join('')}</div>` : '';
+    return `${v.photos?.length === 1 ? split(photos, details || `<div class="fc-sub">${esc(card.cafe.address || '')}</div>`) : details + photos}
       ${!Number(v.rating) && !v.notes && !v.photos?.length ? `<div class="fc-sub">${esc(card.cafe.address || '')}</div>` : ''}`;
   }
   return `<div class="fc-sub">${esc(card.cafe.address || '')}</div>`;
@@ -351,8 +358,8 @@ export async function render(root, postKey = null) {
     if (!tile) return;
     const fit = () => {
       if (!img.naturalWidth || !img.naturalHeight) return;
-      tile.style.aspectRatio = String(Math.min(16 / 9, Math.max(0.75, img.naturalWidth / img.naturalHeight)));
-      tile.style.setProperty('--ph-bg', `url("${img.src}")`);
+      const max = tile.closest('.fc-split') ? 4 / 3 : 16 / 9;   // beside details: leave them room
+      tile.style.aspectRatio = String(Math.min(max, Math.max(0.75, img.naturalWidth / img.naturalHeight)));
     };
     img.addEventListener('load', fit);
     if (img.complete) fit();

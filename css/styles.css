@@ -1611,14 +1611,14 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 /* When a tile has to crop, keep the upper part: that's where faces are. */
 .fc-photos .fc-ph img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; display: block; }
 .fc-photos .fc-ph img:not([src]) { visibility: hidden; }
-/* One photo: the full width at the same short height, shown whole, with a
-   blurred copy of itself filling the sides instead of blank space. */
-.fc-photos.n1 .fc-ph { width: 100%; aspect-ratio: auto !important; }
-.fc-photos.n1 .fc-ph::before {
-  content: ''; position: absolute; inset: -24px;
-  background: var(--ph-bg, none) center / cover; filter: blur(22px) brightness(.55);
-}
-.fc-photos.n1 .fc-ph img { position: relative; object-fit: contain; object-position: 50% 50%; }
+/* One photo: photo on the left, the post's details beside it. */
+.fc-split { display: flex; gap: 14px; align-items: flex-start; margin-top: 11px; }
+.fc-split .fc-photos { margin-top: 0; flex: 0 1 auto; max-width: 60%; overflow: visible; }
+.fc-split .fc-photos.n1 { --ph-h: 180px; }
+.fc-side { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.fc-side > * { margin-top: 0 !important; align-self: flex-start; }
+.fc-side .fc-note { display: -webkit-box; -webkit-line-clamp: 7; -webkit-box-orient: vertical; overflow: hidden; }
+.fc-side .fc-meta { flex-wrap: wrap; }
 .fc-more {
   position: absolute; inset: 0; display: grid; place-items: center; font-weight: 700; font-size: 18px;
   color: #fff; background: rgba(20,14,10,.55);
