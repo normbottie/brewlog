@@ -53,6 +53,7 @@ const ROUTES = [
   [/^#\/cafes\/?$/, () => ({ view: Cafes, args: [], tab: 'cafes' })],
   [/^#\/cafe\/([^/]+)$/, m => ({ view: CafeDetail, args: [m[1]], tab: 'cafes' })],
   [/^#\/feed\/?$/, () => ({ view: Feed, args: [], tab: 'feed' })],
+  [/^#\/post\/([^/]+)$/, m => ({ view: Feed, args: [decodeURIComponent(m[1])], tab: 'feed' })],
   [/^#\/settings\/?$/, () => ({ view: Settings, args: [], tab: 'settings' })],
 ];
 

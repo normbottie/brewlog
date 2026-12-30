@@ -118,3 +118,14 @@ the server checks the card exists, is visible to the person hearting, and sets `
 5. **Multiple visits per café:** OK to change cafés to keep every visit (the migration above)? That is what makes
    photos per visit possible.
 6. **Bianca shots:** in the feed like any brew (stacked), or only once rated, or with a cup photo?
+
+## Posts and comments (added 2026-12-30)
+
+- Tapping a card (anywhere that isn't a link or button) opens it as a post at `#/post/<card key>`: the card with any
+  stack expanded, its hearts, and a comment thread with a reply box. The 💬 count on each card opens the same page.
+- `comments` table: `{ id, user_id, card, card_owner, text (≤ 2000), created_at, deleted }`. Same card rules as hearts
+  (server checks the card and sets `card_owner`; readable by whoever can see the card). Text is fixed once written; the
+  author can delete.
+- A new comment notifies the card's owner and everyone else who has commented on it, never its author:
+  "Micah on your visit to Ray's Cafe: “Ooh, which cortado?”". Heart and comment notifications open the post.
+- A sync while the post is open redraws only the thread, so a half-typed comment stays.

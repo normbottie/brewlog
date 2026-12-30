@@ -80,6 +80,37 @@ test('hearting notifies the card owner once; taking it back and again does too, 
   assert.match(pushLog[0].data.body, /^Micah ❤️ your new bag “Jamaican Blue Mountain”$/);
 });
 
+test('comments: readable like hearts, text required and fixed once written, delete only', async () => {
+  assert.equal((await micah('POST', '/rest/v1/comments', [{ id: 'c1', card: 'bean:bean-n', text: '   ' }])).status, 400);
+  assert.equal((await micah('POST', '/rest/v1/comments', [{ id: 'c1', card: 'bean:bean-q', text: 'hi' }])).status, 403);
+  assert.equal((await micah('POST', '/rest/v1/comments', [{ id: 'c1', card: 'bean:bean-n', text: '  Looks great  ' }])).status, 201);
+  const c = (await norm('GET', '/rest/v1/comments')).body.find(x => x.id === 'c1');
+  assert.equal(c.text, 'Looks great');
+  assert.equal(c.card_owner, N);
+  await micah('POST', '/rest/v1/comments', [{ id: 'c1', text: 'edited', card: 'bean:bean-q2' }]);
+  const c2 = (await micah('GET', '/rest/v1/comments')).body.find(x => x.id === 'c1');
+  assert.equal(c2.text, 'Looks great');
+  assert.equal(c2.card, 'bean:bean-n');
+  assert.equal((await quiet('POST', '/rest/v1/comments', [{ id: 'c1', deleted: true }])).status, 403);
+  assert.equal((await micah('POST', '/rest/v1/comments', [{ id: 'c1', deleted: true }])).status, 201);
+  assert.ok((await norm('GET', '/rest/v1/comments')).body.find(x => x.id === 'c1').deleted);
+});
+
+test('a comment notifies the owner and earlier commenters, never the author', async () => {
+  await micah('POST', '/rest/v1/comments', [{ id: 'c2', card: 'bean:bean-n', text: 'Where did you get it?' }]);
+  pushLog.length = 0;
+  await norm('POST', '/rest/v1/comments', [{ id: 'c3', card: 'bean:bean-n', text: "Ray's" }]);
+  await new Promise(r => setTimeout(r, 50));
+  assert.deepEqual(pushLog.map(x => x.to), [M]);
+  assert.equal(pushLog[0].data.body, 'Norm on their new bag “Jamaican Blue Mountain”: “Ray\'s”');
+  pushLog.length = 0;
+  await micah('POST', '/rest/v1/comments', [{ id: 'c4', card: 'bean:bean-n', text: 'Thanks!' }]);
+  await new Promise(r => setTimeout(r, 50));
+  assert.deepEqual(pushLog.map(x => x.to), [N]);
+  assert.match(pushLog[0].data.body, /^Micah on your new bag/);
+  assert.equal(pushLog[0].data.url, '#/post/bean%3Abean-n');
+});
+
 /* The browser's side of RFC 8291, to check what the server sends decrypts. */
 function decrypt(body, uaKeys, auth) {
   const salt = body.subarray(0, 16), idlen = body[20], asPublic = body.subarray(21, 21 + idlen);
@@ -110,7 +141,7 @@ test('push: payload decrypts on the device side, VAPID JWT verifies, gone subscr
   const { init } = seen[0];
   assert.equal(init.headers['Content-Encoding'], 'aes128gcm');
   const payload = JSON.parse(decrypt(init.body, ua, auth));
-  assert.equal(payload.url, '#/feed');
+  assert.equal(payload.url, '#/post/bean%3Abean-n');
   const [, jwt, k] = /^vapid t=([^,]+), k=(.+)$/.exec(init.headers.Authorization);
   assert.equal(k, key);
   const [h, b, s] = jwt.split('.');

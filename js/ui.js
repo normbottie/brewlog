@@ -39,6 +39,7 @@ const ICONS = {
            <path d="M12 2v2.4M12 19.6V22M22 12h-2.4M4.4 12H2"/></g>`,
   drop: `<g ${STROKE}><path d="M12 3.2c3.2 4 5.8 7.4 5.8 10.6a5.8 5.8 0 0 1-11.6 0C6.2 10.6 8.8 7.2 12 3.2Z"/>
          <path d="M9.4 14.6a2.7 2.7 0 0 0 2.4 2.3"/></g>`,
+  comment: `<g ${STROKE}><path d="M4.5 6.8A2.8 2.8 0 0 1 7.3 4h9.4a2.8 2.8 0 0 1 2.8 2.8v6.4a2.8 2.8 0 0 1-2.8 2.8H11l-4.2 3.6V16A2.8 2.8 0 0 1 4.5 13.2Z"/></g>`,
   heart: `<g ${STROKE}><path d="M12 20s-7.5-4.4-7.5-10.1A4.2 4.2 0 0 1 12 7.4a4.2 4.2 0 0 1 7.5 2.5C19.5 15.6 12 20 12 20Z"/></g>`,
   heartFill: `<path fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" d="M12 20s-7.5-4.4-7.5-10.1A4.2 4.2 0 0 1 12 7.4a4.2 4.2 0 0 1 7.5 2.5C19.5 15.6 12 20 12 20Z"/>`,
   cup: `<g ${STROKE}><path d="M4.5 9.5h12v4.2a5.3 5.3 0 0 1-5.3 5.3H9.8a5.3 5.3 0 0 1-5.3-5.3Z"/>

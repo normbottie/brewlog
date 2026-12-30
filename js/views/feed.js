@@ -4,10 +4,11 @@
 import {
   listBeans, listCafes, allVisits, membersById, sharingMembers, beanImageURL, brewImageURL,
   visitPhotoURL, ratedOf, AXES, BREW_VERDICTS, heartsByCard, toggleHeart,
+  commentsByCard, addComment, removeComment,
 } from '../store.js';
 import { idb } from '../idb.js';
 import { userId } from '../auth.js';
-import { h, esc, icon, stars, ownerBadge, empty } from '../ui.js';
+import { h, esc, icon, stars, ownerBadge, empty, goBack, toast, confirmSheet } from '../ui.js';
 import { thumbIcon } from './brew-sheet.js';
 import { radarMini } from '../radar.js';
 import { showVisitPhoto } from './visit-sheet.js';
@@ -60,14 +61,14 @@ function brewRow(b) {
   </a>`;
 }
 
-function body(card) {
+function body(card, forceOpen = false) {
   if (card.kind === 'brews') {
     const brews = card.brews;
     const withPhoto = brews.filter(b => b.thumb_url || b._imgDirty);
     const avg = stackAverage(brews);
     const rated = Object.keys(avg).length;
     const one = brews.length === 1 ? brews[0] : null;
-    const open = state.open.has(card.key);
+    const open = forceOpen || state.open.has(card.key);
     return `
       ${withPhoto.length ? `<div class="fc-photos n${Math.min(withPhoto.length, 4)}">${withPhoto.slice(0, 4).map((b, i) =>
         `<a href="#/brew/${esc(b.id)}" class="fc-ph"><img data-brewimg="${esc(b.id)}" data-size="${i === 0 ? 'full' : 'thumb'}" alt="">
@@ -101,24 +102,41 @@ function body(card) {
   return `<div class="fc-sub">${esc(card.cafe.address || '')}</div>`;
 }
 
-export async function render(root) {
+const drafts = new Map();   // card key -> unsent comment, kept across redraws
+export const postHash = (key) => `#/post/${encodeURIComponent(key)}`;
+
+export async function render(root, postKey = null) {
   const [beans, cafes, brews, visits] = await Promise.all([
     listBeans({ shared: true }), listCafes({ shared: true }), idb.all('brews'), allVisits(),
   ]);
-  const cards = buildFeed({ beans, cafes, brews, visits });
+  const all = buildFeed({ beans, cafes, brews, visits });
+  const cards = postKey ? all.filter(c => c.key === postKey) : all;
   const hearts = await heartsByCard();
+  let comments = await commentsByCard();
   const members = membersById();
   const me = userId();
   const who = (uid) => members.get(uid)?.display_name || (uid === me ? 'You' : 'Someone');
   const others = sharingMembers().length;
 
-  const view = h(`<div>
+  const view = h(postKey ? `<div>
+    <div class="topbar">
+      <button class="icon-btn" data-back aria-label="Back">${icon('back')}</button>
+      <div class="spacer"></div>
+    </div>
+    <div class="view post-view" data-list></div>
+  </div>` : `<div>
     <div class="topbar"><div><h1>Drip</h1>
       <div class="sub">${others ? 'What everyone’s been drinking' : 'What you’ve been drinking'}</div></div></div>
     <div class="view" data-list></div>
   </div>`);
   const list = view.querySelector('[data-list]');
+  view.querySelector('[data-back]')?.addEventListener('click', () => goBack('#/feed'));
 
+  if (postKey && !cards.length) {
+    list.innerHTML = empty('drop', 'Post not found', 'It may have been deleted, or it’s no longer shared with you.');
+    root.appendChild(view);
+    return { destroy() {} };
+  }
   if (!cards.length) {
     list.innerHTML = empty('cup', 'Nothing here yet', 'Brews, new bags and café visits show up here as they’re logged.');
     root.appendChild(view);
@@ -126,11 +144,11 @@ export async function render(root) {
   }
 
   const now = new Date();
-  const cardHTML = (c) => `<article class="glass feed-card" data-key="${esc(c.key)}">
+  const cardHTML = (c) => `<article class="glass feed-card ${postKey ? 'is-post' : ''}" data-key="${esc(c.key)}">
       <header class="fc-head">${ownerBadge(members.get(c.user_id), { compact: true })}
         <span class="fc-line">${headline(c, who(c.user_id))}</span>
         <time class="fc-ago" datetime="${c.at.toISOString()}">${esc(ago(c.at, now))}</time></header>
-      ${body(c)}
+      ${body(c, !!postKey)}
       ${heartRow(c.key)}
     </article>`;
 
@@ -143,8 +161,18 @@ export async function render(root) {
         aria-label="${on ? 'Take back your heart' : 'Heart this'}">${icon(on ? 'heartFill' : 'heart')}
         ${who_.length ? `<span class="hc">${who_.length}</span>` : ''}</button>
       ${names.length ? `<span class="fc-names">${esc(names.join(', '))}</span>` : ''}
+      <span class="spacer"></span>
+      ${commentBtn(key)}
     </footer>`;
   }
+
+  function commentBtn(key) {
+    const n = (comments.get(key) || []).length;
+    return `<a class="comment-btn" href="${postHash(key)}" data-comments="${esc(key)}"
+      aria-label="${n ? `${n} comment${n === 1 ? '' : 's'}` : 'Comment'}">${icon('comment')}${n ? `<span class="hc">${n}</span>` : ''}</a>`;
+  }
+
+  if (postKey) return renderPost(root, view, list, cards[0]);
 
   let painted = 0;
   const sentinel = h('<div class="feed-more" aria-hidden="true"></div>');
@@ -166,7 +194,9 @@ export async function render(root) {
   }, { rootMargin: '600px' });
   io.observe(sentinel);
 
-  list.addEventListener('click', async (e) => {
+  list.addEventListener('click', onListClick);
+
+  async function onListClick(e) {
     const hb = e.target.closest('[data-heart]');
     if (hb) {
       const key = hb.dataset.heart;
@@ -199,8 +229,87 @@ export async function render(root) {
       const v = visits.find(x => x.id === vid);
       const p = v?.photos.find(x => x.id === pid);
       if (p) showVisitPhoto(v, p);
+      return;
     }
-  });
+    // anywhere else on a card that isn't a link or button opens the post and its comments
+    const art = e.target.closest('.feed-card');
+    if (!postKey && art && !e.target.closest('a, button, input, textarea')) location.hash = postHash(art.dataset.key);
+  }
+
+  function renderPost(root, view, list, card) {
+    const commentHTML = (c) => {
+      const mine = (c.user_id || me) === me;
+      const at = new Date(c.created_at);
+      return `<div class="comment" data-cid="${esc(c.id)}">
+        ${ownerBadge(members.get(c.user_id || me), { compact: true })}
+        <div class="comment-body">
+          <div class="comment-meta"><b>${esc(mine ? 'You' : who(c.user_id))}</b>
+            <time datetime="${esc(c.created_at)}">${isNaN(at) ? '' : esc(ago(at))}</time>
+            ${mine ? `<button type="button" class="linky comment-del" data-del-comment="${esc(c.id)}">Delete</button>` : ''}</div>
+          <div class="comment-text">${esc(c.text)}</div>
+        </div></div>`;
+    };
+    const section = h(`<section class="comments">
+      <h2 class="section">Comments</h2>
+      <div data-thread></div>
+      <form class="comment-form" data-form>
+        <textarea data-text rows="1" maxlength="2000" placeholder="Add a comment…" aria-label="Add a comment"></textarea>
+        <button class="btn-primary" data-send type="submit">Send</button>
+      </form>
+    </section>`);
+    const thread = section.querySelector('[data-thread]');
+    const text = section.querySelector('[data-text]');
+    const sendBtn = section.querySelector('[data-send]');
+    const paintThread = () => {
+      const cs = comments.get(card.key) || [];
+      thread.innerHTML = cs.length ? cs.map(commentHTML).join('')
+        : '<div class="hint comment-empty">No comments yet.</div>';
+      const btn = list.querySelector('.comment-btn');
+      if (btn) btn.outerHTML = commentBtn(card.key);
+    };
+    const grow = () => { text.style.height = 'auto'; text.style.height = `${Math.min(text.scrollHeight, 160)}px`; };
+    text.value = drafts.get(card.key) || '';
+    text.addEventListener('input', () => { drafts.set(card.key, text.value); sendBtn.disabled = !text.value.trim(); grow(); });
+    sendBtn.disabled = !text.value.trim();
+
+    section.querySelector('[data-form]').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!text.value.trim()) return;
+      sendBtn.disabled = true;
+      try {
+        const c = await addComment(card.key, card.user_id, text.value);
+        comments.set(card.key, [...(comments.get(card.key) || []), c]);
+        text.value = '';
+        drafts.delete(card.key);
+        grow();
+        paintThread();
+        thread.lastElementChild?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      } catch (err) { toast(err.message || 'Could not send that'); }
+      sendBtn.disabled = !text.value.trim();
+    });
+    thread.addEventListener('click', async (e) => {
+      const d = e.target.closest('[data-del-comment]');
+      if (!d) return;
+      if (!await confirmSheet('Delete this comment?', 'It will be removed for everyone.')) return;
+      await removeComment(d.dataset.delComment);
+      comments.set(card.key, (comments.get(card.key) || []).filter(c => c.id !== d.dataset.delComment));
+      paintThread();
+    });
+
+    list.addEventListener('click', onListClick);
+    list.innerHTML = cardHTML(card);
+    loadImages(list.firstElementChild, card);
+    list.appendChild(section);
+    paintThread();
+    grow();
+
+    /* New comments from a sync: redraw only the thread, so a half-typed
+       comment and the keyboard stay put. */
+    const onData = async () => { comments = await commentsByCard(); paintThread(); };
+    document.addEventListener('brewlog:data', onData);
+    root.appendChild(view);
+    return { destroy() { document.removeEventListener('brewlog:data', onData); } };
+  }
 
   function loadImages(node, card) {
     if (!card) return;

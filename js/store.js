@@ -699,6 +699,38 @@ export async function toggleHeart(card, cardOwner) {
   return true;
 }
 
+/* ---- comments -----------------------------------------------------------
+ * On feed cards, like hearts. Written once; the author can delete. */
+
+/** card key -> comments, oldest first. */
+export async function commentsByCard() {
+  const out = new Map();
+  for (const c of await idb.all('comments')) {
+    if (c.deleted || !c.card) continue;
+    if (!out.has(c.card)) out.set(c.card, []);
+    out.get(c.card).push(c);
+  }
+  for (const list of out.values()) list.sort((a, b) => (a.created_at || '').localeCompare(b.created_at || ''));
+  return out;
+}
+
+export async function addComment(card, cardOwner, text) {
+  const t = String(text || '').trim();
+  if (!t) throw new Error('Write something first');
+  if (t.length > 2000) throw new Error('Comments are up to 2,000 characters');
+  const rec = { id: uid(), user_id: userId(), card, card_owner: cardOwner, text: t, created_at: now(), deleted: false };
+  await save('comments', rec);
+  queueSync(300);
+  return rec;
+}
+
+export async function removeComment(id) {
+  const c = await idb.get('comments', id);
+  if (!c) return;
+  c.deleted = true;
+  await save('comments', c);
+}
+
 /* ---- importing someone else's bag ---------------------------------- */
 
 /* What's printed on the bag comes across; what somebody thought of it does
@@ -1008,7 +1040,7 @@ async function purgeUnshared(table) {
   const rows = await idb.all(table);
   for (const r of rows) {
     // a heart goes with the card it is on: yours stay, whoever gave them
-    const owner = table === 'hearts' ? r.card_owner : r.user_id;
+    const owner = table === 'hearts' || table === 'comments' ? r.card_owner : r.user_id;
     if (owner && owner !== me && !sharers.has(owner)) {
       await idb.del(table, r.id);
     }
@@ -1276,7 +1308,7 @@ onAuthChange(async (s) => {
 
 export const BACKUP_VERSION = 2;
 
-const TABLES = ['beans', 'cafes', 'brews', 'visits', 'hearts'];
+const TABLES = ['beans', 'cafes', 'brews', 'visits', 'hearts', 'comments'];
 
 /** Local-only bookkeeping that must not travel in a backup file. */
 function clean(row) {

@@ -42,7 +42,7 @@ const PLACES_MONTHLY_CAP = {
   details: Number(process.env.GOOGLE_PLACES_MONTHLY_DETAILS_CAP || 9000),
 };
 const BUCKET = 'bag-images';
-const ROW_TABLES = new Set(['beans', 'cafes', 'brews', 'visits', 'hearts']);
+const ROW_TABLES = new Set(['beans', 'cafes', 'brews', 'visits', 'hearts', 'comments']);
 const MAX_JSON = 5 * 1024 * 1024;
 const MAX_IMAGE = 10 * 1024 * 1024;
 const MAX_GEMINI = 40 * 1024 * 1024;
@@ -259,7 +259,7 @@ function selectRows(me, table, params) {
   for (const r of rows) {
     const data = JSON.parse(r.data);
     // a heart is seen by whoever can see the card it is on
-    const owner = table === 'hearts' ? data.card_owner : r.user_id;
+    const owner = table === 'hearts' || table === 'comments' ? data.card_owner : r.user_id;
     if (!canRead(me, owner, shared) && r.user_id !== me.id) continue;
     out.push(data);
     if (out.length >= limit) break;
@@ -282,6 +282,7 @@ function upsertRows(me, table, body) {
     }
     const prior = existing ? JSON.parse(existing.data) : null;
     if (table === 'hearts') checkHeart(me, row, owner, prior);
+    if (table === 'comments') checkComment(me, row, owner, prior);
     plan.push({ row, existing: prior, owner });
   }
   tx(() => {
@@ -304,6 +305,11 @@ function upsertRows(me, table, body) {
     for (const { row, existing, owner } of plan) {
       const fresh = !row.deleted && (!existing || existing.deleted);
       if (fresh && row.card_owner !== owner) notifyHeart(owner, row).catch(err => console.error('[push]', err.message));
+    }
+  }
+  if (table === 'comments') {
+    for (const { row, existing, owner } of plan) {
+      if (!existing && !row.deleted) notifyComment(owner, row).catch(err => console.error('[push]', err.message));
     }
   }
 }
@@ -336,23 +342,89 @@ function checkHeart(me, row, owner, prior) {
   row.card_owner = c.owner;
 }
 
+/* Comments: same card rules as hearts. Text is set once; afterwards the
+   author (or an admin) can only delete it. */
+const COMMENT_MAX = 2000;
+function checkComment(me, row, owner, prior) {
+  if (owner !== me.id && !me.admin) throw new HttpError(403, 'You can only comment as yourself', '42501');
+  if (prior) {
+    row.card = prior.card;
+    row.card_owner = prior.card_owner;
+    row.text = prior.text;
+    return;
+  }
+  const text = typeof row.text === 'string' ? row.text.trim() : '';
+  if (!text) throw new HttpError(400, 'A comment needs some text');
+  if (text.length > COMMENT_MAX) throw new HttpError(400, `Comments are up to ${COMMENT_MAX} characters`);
+  row.text = text;
+  const c = cardRow(row.card);
+  if (!c) throw new HttpError(400, 'That card does not exist');
+  if (!canRead(me, c.owner, sharers())) throw new HttpError(403, 'Not allowed to see that card', '42501');
+  row.card_owner = c.owner;
+}
+
 const PUSH_SUBJECT = process.env.PUSH_SUBJECT || 'https://family.norm.network';
 let vapid = null;
 const getVapid = () => (vapid ||= vapidKeys(db));
 
-function cardWords(c) {
+function cardWords(c, whose = 'your') {
   const d = c.data;
-  if (c.kind === 'bean') return `your new bag ${d.name ? `“${d.name}”` : ''}`.trim();
+  if (c.kind === 'bean') return `${whose} new bag ${d.name ? `“${d.name}”` : ''}`.trim();
   if (c.kind === 'brews') {
     const bean = db.prepare(`select data from rows where tbl = 'beans' and id = ?`).get(d.bean_id);
     const name = bean ? JSON.parse(bean.data).name : '';
-    return name ? `your ${name} brew` : 'your brew';
+    return name ? `${whose} ${name} brew` : `${whose} brew`;
   }
   const cafe = c.kind === 'wish' ? d : (() => {
     const r = db.prepare(`select data from rows where tbl = 'cafes' and id = ?`).get(d.cafe_id);
     return r ? JSON.parse(r.data) : {};
   })();
-  return c.kind === 'wish' ? `your want-to-go ${cafe.name || 'café'}` : `your visit to ${cafe.name || 'a café'}`;
+  return c.kind === 'wish' ? `${whose} want-to-go ${cafe.name || 'café'}` : `${whose} visit to ${cafe.name || 'a café'}`;
+}
+
+export const postURL = (card) => `#/post/${encodeURIComponent(card)}`;
+
+async function pushTo(userIds, data, fetchImpl) {
+  let sent = 0;
+  for (const uid of userIds) {
+    const subs = db.prepare('select endpoint, sub from push_subs where user_id = ?').all(uid);
+    pushLog.push({ to: uid, data, subs: subs.length });
+    for (const s of subs) {
+      try {
+        const status = await sendPush(JSON.parse(s.sub), data, getVapid(), { subject: PUSH_SUBJECT, fetchImpl });
+        if (status === 404 || status === 410) db.prepare('delete from push_subs where endpoint = ?').run(s.endpoint);
+        else if (status < 300) sent++;
+        else console.warn('[push]', status, new URL(s.endpoint).host);
+      } catch (err) { console.warn('[push]', err.message); }
+    }
+  }
+  return sent;
+}
+
+/* The card's owner, and everyone else who has commented on it, hear about a new comment. */
+export async function notifyComment(fromId, row, { fetchImpl } = {}) {
+  const c = cardRow(row.card);
+  if (!c) return 0;
+  const from = getProfile(fromId)?.display_name || 'Someone';
+  const ownerName = getProfile(c.owner)?.display_name || 'someone';
+  const quote = row.text.length > 120 ? `${row.text.slice(0, 117)}…` : row.text;
+  const others = new Set(db.prepare(`select user_id, data from rows where tbl = 'comments'`).all()
+    .filter(r => { const d = JSON.parse(r.data); return d.card === row.card && !d.deleted; })
+    .map(r => r.user_id));
+  others.add(c.owner);
+  others.delete(fromId);
+  const shared = sharers();
+  let sent = 0;
+  for (const uid of others) {
+    // someone who commented may have lost sight of the card since
+    const u = db.prepare('select p.approved, p.is_admin from profiles p where p.user_id = ?').get(uid);
+    const meLike = { id: uid, admin: !!u?.is_admin, approved: !!(u?.approved || u?.is_admin) };
+    if (!canRead(meLike, c.owner, shared)) continue;
+    const whose = uid === c.owner ? 'your' : fromId === c.owner ? 'their' : `${ownerName}’s`;
+    sent += await pushTo([uid], { title: 'Brewlog', body: `${from} on ${cardWords(c, whose)}: “${quote}”`,
+      tag: `comment:${row.card}`, url: postURL(row.card) }, fetchImpl);
+  }
+  return sent;
 }
 
 export const pushLog = [];   // what was sent, for the tests
@@ -360,19 +432,8 @@ export async function notifyHeart(fromId, row, { fetchImpl } = {}) {
   const c = cardRow(row.card);
   if (!c || c.owner === fromId) return 0;
   const from = getProfile(fromId)?.display_name || 'Someone';
-  const data = { title: 'Brewlog', body: `${from} ❤️ ${cardWords(c)}`, tag: `heart:${row.card}`, url: '#/feed' };
-  const subs = db.prepare('select endpoint, sub from push_subs where user_id = ?').all(c.owner);
-  pushLog.push({ to: c.owner, data, subs: subs.length });
-  let sent = 0;
-  for (const s of subs) {
-    try {
-      const status = await sendPush(JSON.parse(s.sub), data, getVapid(), { subject: PUSH_SUBJECT, fetchImpl });
-      if (status === 404 || status === 410) db.prepare('delete from push_subs where endpoint = ?').run(s.endpoint);
-      else if (status < 300) sent++;
-      else console.warn('[push]', status, new URL(s.endpoint).host);
-    } catch (err) { console.warn('[push]', err.message); }
-  }
-  return sent;
+  const data = { title: 'Brewlog', body: `${from} ❤️ ${cardWords(c)}`, tag: `heart:${row.card}`, url: postURL(row.card) };
+  return pushTo([c.owner], data, fetchImpl);
 }
 
 async function handlePush(req, res, me, what) {

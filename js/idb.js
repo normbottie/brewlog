@@ -1,7 +1,7 @@
 /* Minimal promise wrapper around IndexedDB. No dependencies. */
 
 const DB_NAME = 'brewlog';
-const DB_VERSION = 3;   // 2 adds `brews`, 3 adds `visits` and `hearts`
+const DB_VERSION = 4;   // 2 adds `brews`, 3 `visits` and `hearts`, 4 `comments`
 
 let _db = null;
 
@@ -31,6 +31,10 @@ export function openDB() {
       }
       if (!db.objectStoreNames.contains('hearts')) {
         const s = db.createObjectStore('hearts', { keyPath: 'id' });
+        s.createIndex('updated_at', 'updated_at');
+      }
+      if (!db.objectStoreNames.contains('comments')) {
+        const s = db.createObjectStore('comments', { keyPath: 'id' });
         s.createIndex('updated_at', 'updated_at');
       }
       // blobs: { key, blob } — keyed by `${kind}:${id}:${variant}`
