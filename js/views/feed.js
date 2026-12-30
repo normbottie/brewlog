@@ -9,9 +9,9 @@ import {
 import { idb } from '../idb.js';
 import { userId } from '../auth.js';
 import { h, esc, icon, stars, ownerBadge, empty, goBack, toast, confirmSheet } from '../ui.js';
-import { thumbIcon } from './brew-sheet.js';
+import { thumbIcon, brewSheet } from './brew-sheet.js';
 import { radarMini } from '../radar.js';
-import { showVisitPhoto } from './visit-sheet.js';
+import { showVisitPhoto, visitSheet } from './visit-sheet.js';
 import { buildFeed, ago, localDayOf } from '../feed.js';
 
 const PAGE = 30;
@@ -40,17 +40,19 @@ function verdictMix(brews) {
   return parts.join('');
 }
 
+/* The post's title. With a name it reads as a sentence ("Norm went to …");
+   without one it's the title under the name line ("Went to …"). */
 function headline(card, who) {
-  const name = `<b>${esc(who)}</b>`;
+  const say = (verb) => who ? `<b>${esc(who)}</b> ${verb}` : verb.charAt(0).toUpperCase() + verb.slice(1);
   if (card.kind === 'brews') {
     const n = card.brews.length;
     const bag = `<a href="#/bean/${esc(card.bean.id)}">${esc(card.bean.name || 'a bag')}</a>`;
-    if (card.espresso) return n === 1 ? `${name} pulled a shot of ${bag}` : `${name} pulled ${n} shots of ${bag}`;
-    return n === 1 ? `${name} brewed ${bag}` : `${name} brewed ${n} cups of ${bag}`;
+    if (card.espresso) return n === 1 ? `${say('pulled a shot of')} ${bag}` : `${say(`pulled ${n} shots of`)} ${bag}`;
+    return n === 1 ? `${say('brewed')} ${bag}` : `${say(`brewed ${n} cups of`)} ${bag}`;
   }
-  if (card.kind === 'bean') return `${name} opened a new bag`;
-  if (card.kind === 'visit') return `${name} went to <a href="#/cafe/${esc(card.cafe.id)}">${esc(card.cafe.name || 'a café')}</a>`;
-  return `${name} wants to go to <a href="#/cafe/${esc(card.cafe.id)}">${esc(card.cafe.name || 'a café')}</a>`;
+  if (card.kind === 'bean') return say('opened a new bag');
+  if (card.kind === 'visit') return `${say('went to')} <a href="#/cafe/${esc(card.cafe.id)}">${esc(card.cafe.name || 'a café')}</a>`;
+  return `${say('wants to go to')} <a href="#/cafe/${esc(card.cafe.id)}">${esc(card.cafe.name || 'a café')}</a>`;
 }
 
 function brewRow(b) {
@@ -71,6 +73,25 @@ function visitDay(day, now) {
     : { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+/* Photos: in the list, a small stack on the right of the card in each photo's
+   own shape (the first on top, up to two more peeking out behind it); on the
+   post itself, all of them in a row underneath. */
+function photoStack(items, forceOpen) {
+  if (!items.length) return '';
+  if (forceOpen) {
+    return `<div class="fc-photos n${Math.min(items.length, 4)}">${items.map(it =>
+      `<${it.tag} class="fc-ph" ${it.attr}>${it.img}</${it.tag}>`).join('')}</div>`;
+  }
+  const [top, ...rest] = items;
+  return `<div class="fc-stack${rest.length ? ' many' : ''}">
+    ${rest.slice(0, 2).reverse().map((it, i, arr) => `<span class="fc-under u${arr.length - i}" aria-hidden="true">${it.img}</span>`).join('')}
+    <${top.tag} class="fc-ph fc-top" ${top.attr}>${top.img}</${top.tag}>
+    ${rest.length ? `<span class="fc-count">${items.length} photos</span>` : ''}
+  </div>`;
+}
+
+/* Returns the card's parts: text for the left column, the photo stack for the
+   right, and anything that needs the full width below them. */
 function body(card, forceOpen = false) {
   if (card.kind === 'brews') {
     const brews = card.brews;
@@ -79,26 +100,26 @@ function body(card, forceOpen = false) {
     const rated = Object.keys(avg).length;
     const one = brews.length === 1 ? brews[0] : null;
     const open = forceOpen || state.open.has(card.key);
-    return `
-      ${withPhoto.length ? `<div class="fc-photos n${Math.min(withPhoto.length, 4)}">${withPhoto.slice(0, 4).map((b, i) =>
-        `<a href="#/brew/${esc(b.id)}" class="fc-ph"><img data-brewimg="${esc(b.id)}" data-size="full" alt="">
-          ${i === 3 && withPhoto.length > 4 ? `<span class="fc-more">+${withPhoto.length - 4}</span>` : ''}</a>`).join('')}</div>` : ''}
+    return {
+      text: `${one?.notes ? `<div class="fc-note">${esc(one.notes)}</div>` : ''}
       <div class="fc-meta">
-        <span class="fc-bag">${esc(card.bean.roaster || '')}${one && one.recipe ? `${card.bean.roaster ? ' · ' : ''}${esc(one.recipe)}` : ''}</span>
+        ${card.bean.roaster || one?.recipe ? `<span class="fc-bag">${esc(card.bean.roaster || '')}${one && one.recipe ? `${card.bean.roaster ? ' · ' : ''}${esc(one.recipe)}` : ''}</span>` : ''}
         <span class="fc-mix">${verdictMix(brews)}</span>
         ${rated ? `<span class="fc-radar" aria-label="Tasting compass">${radarMini(avg, 38)}</span>` : ''}
       </div>
-      ${one?.notes ? `<div class="fc-note">${esc(one.notes)}</div>` : ''}
       ${one ? '' : `<button type="button" class="linky fc-toggle" data-toggle="${esc(card.key)}" aria-expanded="${open}">
-          ${open ? 'Hide' : `Show ${count(brews.length, card.espresso ? 'shot' : 'cup', card.espresso ? 'shots' : 'cups')}`}</button>
-        <div class="fc-brews" ${open ? '' : 'hidden'}>${brews.map(brewRow).join('')}</div>`}`;
+          ${open ? 'Hide' : `Show ${count(brews.length, card.espresso ? 'shot' : 'cup', card.espresso ? 'shots' : 'cups')}`}</button>`}`,
+      media: photoStack(withPhoto.map(b => ({ tag: 'a', attr: `href="#/brew/${esc(b.id)}"`,
+        img: `<img data-brewimg="${esc(b.id)}" data-size="full" alt="">` })), forceOpen),
+      below: one ? '' : `<div class="fc-brews" ${open ? '' : 'hidden'}>${brews.map(brewRow).join('')}</div>`,
+    };
   }
   if (card.kind === 'bean') {
     const b = card.bean;
-    return `<a class="fc-bean" href="#/bean/${esc(b.id)}">
+    return { text: `<a class="fc-bean" href="#/bean/${esc(b.id)}">
       <span class="fc-bean-img"><img data-beanimg="${esc(b.id)}" alt="" hidden>${esc((b.name || '?').charAt(0).toUpperCase())}</span>
       <span><span class="fc-title">${esc(b.name || 'Untitled')}</span>
-        <span class="fc-sub">${esc([b.roaster, b.origin, b.process].filter(Boolean).join(' · '))}</span></span></a>`;
+        <span class="fc-sub">${esc([b.roaster, b.origin, b.process].filter(Boolean).join(' · '))}</span></span></a>` };
   }
   if (card.kind === 'visit') {
     const v = card.visit;
@@ -106,14 +127,17 @@ function body(card, forceOpen = false) {
        logged later says when it really was. */
     const when = state.order === 'posted' && v.visited_on && v.visited_on !== localDayOf(card.at)
       ? `<div class="fc-when">${icon('calendar')}Visited ${esc(visitDay(v.visited_on, card.at))}</div>` : '';
-    return `${when}${Number(v.rating) ? `<div class="fc-stars">${stars(Number(v.rating))}</div>` : ''}
-      ${v.notes ? `<div class="fc-note">${esc(v.notes)}</div>` : ''}
-      ${v.photos?.length ? `<div class="fc-photos n${Math.min(v.photos.length, 4)}">${v.photos.slice(0, 4).map((p, i) =>
-        `<button type="button" class="fc-ph" data-vphoto="${esc(v.id)}:${esc(p.id)}"><img data-vimg="${esc(v.id)}:${esc(p.id)}" data-size="full" alt="">
-          ${i === 3 && v.photos.length > 4 ? `<span class="fc-more">+${v.photos.length - 4}</span>` : ''}</button>`).join('')}</div>` : ''}
-      ${!Number(v.rating) && !v.notes && !v.photos?.length ? `<div class="fc-sub">${esc(card.cafe.address || '')}</div>` : ''}`;
+    const photos = v.photos || [];
+    return {
+      text: `${v.notes ? `<div class="fc-note">${esc(v.notes)}</div>` : ''}
+      ${Number(v.rating) ? `<div class="fc-stars">${stars(Number(v.rating))}</div>` : ''}
+      ${when}
+      ${!Number(v.rating) && !v.notes ? `<div class="fc-sub">${esc(card.cafe.address || '')}</div>` : ''}`,
+      media: photoStack(photos.map(p => ({ tag: 'button', attr: `type="button" data-vphoto="${esc(v.id)}:${esc(p.id)}"`,
+        img: `<img data-vimg="${esc(v.id)}:${esc(p.id)}" data-size="full" alt="">` })), forceOpen),
+    };
   }
-  return `<div class="fc-sub">${esc(card.cafe.address || '')}</div>`;
+  return { text: `<div class="fc-sub">${esc(card.cafe.address || '')}</div>` };
 }
 
 const drafts = new Map();   // card key -> unsent comment, kept across redraws
@@ -176,14 +200,39 @@ export async function render(root, postKey = null) {
   }
 
   const now = new Date();
-  const cardHTML = (c) => `<article class="glass feed-card ${postKey ? 'is-post' : ''}" data-key="${esc(c.key)}">
-      <header class="fc-head">${ownerBadge(members.get(c.user_id), { compact: true })}
-        <span class="fc-line">${headline(c, who(c.user_id))}</span>
-        ${(() => { const t = state.order === 'happened' && !postKey ? c.happened : c.at;
-          return `<time class="fc-ago" datetime="${t.toISOString()}">${esc(ago(t, now))}</time>`; })()}</header>
-      ${body(c, !!postKey)}
+  /* Your own post can be edited from the post itself. A stack of several
+     brews is edited brew by brew (each one in its list opens it). */
+  const canEdit = (c) => (c.user_id || me) === me && !(c.kind === 'brews' && c.brews.length > 1);
+  function editPost(c, done) {
+    if (c.kind === 'visit') visitSheet(c.cafe, c.visit, done);
+    else if (c.kind === 'brews') brewSheet(c.bean, c.brews[0], done);
+    else if (c.kind === 'bean') location.hash = `#/bean/${c.bean.id}/edit`;
+    else location.hash = `#/cafe/${c.cafe.id}`;
+  }
+
+  /* Laid out like a Reddit post: who and what, the note and the rating down
+     the left; the photos on the right. */
+  const cardHTML = (c) => {
+    const part = body(c, !!postKey);
+    const inline = postKey || !part.media;   // the post shows its photos underneath
+    return `<article class="glass feed-card ${postKey ? 'is-post' : ''}" data-key="${esc(c.key)}">
+      <div class="fc-row">
+        <div class="fc-main">
+          <header class="fc-head">${ownerBadge(members.get(c.user_id), { compact: true })}
+            <span class="fc-who">${esc(who(c.user_id))}</span>
+            ${(() => { const t = state.order === 'happened' && !postKey ? c.happened : c.at;
+              return `<time class="fc-ago" datetime="${t.toISOString()}">· ${esc(ago(t, now))}</time>`; })()}
+            ${postKey && canEdit(c) ? `<button type="button" class="btn-ghost fc-edit" data-edit>Edit</button>` : ''}</header>
+          <div class="fc-line">${headline(c, null)}</div>
+          ${part.text}
+        </div>
+        ${inline ? '' : `<div class="fc-media">${part.media}</div>`}
+      </div>
+      ${inline && part.media ? part.media : ''}
+      ${part.below || ''}
       ${heartRow(c.key)}
     </article>`;
+  };
 
   function heartRow(key) {
     const who_ = hearts.get(key) || [];
@@ -253,7 +302,7 @@ export async function render(root, postKey = null) {
       const card = cards.find(c => c.key === k);
       t.setAttribute('aria-expanded', String(open));
       t.textContent = open ? 'Hide' : `Show ${count(card.brews.length, card.espresso ? 'shot' : 'cup', card.espresso ? 'shots' : 'cups')}`;
-      t.nextElementSibling.hidden = !open;
+      t.closest('.feed-card').querySelector('.fc-brews').hidden = !open;
       return;
     }
     const ph = e.target.closest('[data-vphoto]');
@@ -340,18 +389,29 @@ export async function render(root, postKey = null) {
        comment and the keyboard stay put. */
     const onData = async () => { comments = await commentsByCard(); paintThread(); };
     document.addEventListener('brewlog:data', onData);
+    let next = null;
+    list.querySelector('[data-edit]')?.addEventListener('click', () => editPost(card, async () => {
+      // saved (or deleted): draw the post again from fresh data
+      document.removeEventListener('brewlog:data', onData);
+      root.replaceChildren();
+      next = await render(root, card.key);
+    }));
     root.appendChild(view);
-    return { destroy() { document.removeEventListener('brewlog:data', onData); } };
+    return { destroy() { document.removeEventListener('brewlog:data', onData); next?.destroy?.(); } };
   }
 
   /* Each tile takes the shape of its photo (within limits), so a portrait
      shot isn't sliced to a strip and faces stay in frame. */
   function fitLead(img) {
     const tile = img.closest('.fc-ph');
-    if (!tile || tile.parentElement.classList.contains('n1')) return;   // one photo: full width
+    if (!tile) return;
+    const solo = tile.parentElement.classList.contains('n1');   // one photo, on its post: the whole photo
     const fit = () => {
       if (!img.naturalWidth || !img.naturalHeight) return;
-      tile.style.aspectRatio = String(Math.min(16 / 9, Math.max(0.75, img.naturalWidth / img.naturalHeight)));
+      const r = img.naturalWidth / img.naturalHeight;
+      // the stack shows each photo in its own shape, short of a panorama or a screenshot
+      tile.style.aspectRatio = String(tile.classList.contains('fc-top') || solo
+        ? Math.min(1.9, Math.max(0.56, r)) : Math.min(16 / 9, Math.max(0.75, r)));
     };
     img.addEventListener('load', fit);
     if (img.complete) fit();
@@ -359,7 +419,7 @@ export async function render(root, postKey = null) {
 
   function loadImages(node, card) {
     if (!card) return;
-    node.querySelectorAll('.fc-photos img').forEach(fitLead);
+    node.querySelectorAll('.fc-photos img, .fc-stack .fc-top img').forEach(fitLead);
     if (card.kind === 'brews') {
       /* Photo tiles show the thumbnail at once and then the full photo:
          stretched over half a card, a 320 px thumbnail looks soft on a phone. */

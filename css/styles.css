@@ -1597,6 +1597,38 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 .fc-line b { color: var(--text, #f4ece4); font-weight: 650; }
 .fc-line a { color: var(--tan-bright); text-decoration: none; font-weight: 600; }
 .fc-ago { flex: 0 0 auto; font-size: 12.5px; color: var(--text-faint); margin-top: 2px; }
+/* Reddit-style card: name line, title, note, rating down the left; photos on the right. */
+.fc-row { display: flex; gap: 14px; align-items: flex-start; }
+.fc-main { flex: 1 1 auto; min-width: 0; }
+.fc-main .fc-head { align-items: center; gap: 7px; }
+.fc-who { font-size: 13px; font-weight: 650; color: var(--text-dim, #d8cfc6); }
+.fc-main .fc-ago { margin-top: 0; }
+.fc-edit { margin-left: auto; padding: 5px 12px; font-size: 13px; min-height: 0; }
+.fc-main > .fc-line { margin-top: 7px; font-size: 16.5px; line-height: 1.32; color: var(--text, #f4ece4); }
+.fc-main .fc-meta { flex-wrap: wrap; row-gap: 4px; }
+.fc-main .fc-bag { flex: 1 1 100%; white-space: normal; }
+.fc-media { flex: 0 0 auto; padding: 3px 12px 8px 0; }
+/* More than one photo: a stack, the first on top and the next two fanned out
+   behind it, like a photo stack in Messages. */
+.fc-stack { position: relative; width: 112px; }
+.fc-stack .fc-top {
+  position: relative; z-index: 3; display: block; width: 100%; aspect-ratio: 3/4;
+  border: 0; padding: 0; border-radius: 12px; overflow: hidden;
+  background: rgba(255,255,255,.06); box-shadow: 0 2px 10px rgba(0,0,0,.35);
+}
+.fc-stack img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.fc-stack .fc-top img:not([src]), .fc-under img:not([src]) { visibility: hidden; }
+.fc-under {
+  position: absolute; inset: 0; border-radius: 12px; overflow: hidden;
+  background: #2a221c; box-shadow: 0 1px 6px rgba(0,0,0,.4); transform-origin: 30% 100%;
+}
+.fc-under.u1 { z-index: 2; transform: translateX(6px) rotate(4deg); }
+.fc-under.u2 { z-index: 1; transform: translateX(11px) rotate(8deg); opacity: .85; }
+.fc-count {
+  position: absolute; z-index: 4; left: 6px; bottom: 6px; pointer-events: none;
+  font-size: 11px; font-weight: 650; color: #fff; background: rgba(12,9,7,.62);
+  padding: 2px 7px; border-radius: 999px;
+}
 /* Photos sit in one row at a modest height, each in its own shape (set from
    the photo once it loads), so a card isn't mostly picture and little is cropped. */
 .fc-photos { display: flex; gap: 6px; margin-top: 11px; --ph-h: 150px;
@@ -1613,7 +1645,7 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 .fc-photos .fc-ph img:not([src]) { visibility: hidden; }
 /* One photo: the card's full width at a short height, cropped toward the top
    (where faces are); tap it for the whole photo. */
-.fc-photos.n1 .fc-ph { width: 100%; aspect-ratio: auto; }
+.fc-photos.n1 .fc-ph { width: 100%; height: auto; max-height: 72vh; }
 .fc-more {
   position: absolute; inset: 0; display: grid; place-items: center; font-weight: 700; font-size: 18px;
   color: #fff; background: rgba(20,14,10,.55);
