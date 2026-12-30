@@ -164,11 +164,34 @@ let openSheets = 0;
    scrollable and swallow scroll gestures that don't start in the sheet's
    list instead (the list itself won't chain: overscroll-behavior: contain). */
 const installed = navigator.standalone === true || window.matchMedia?.('(display-mode: standalone)').matches;
+/* A gesture inside the sheet's list is allowed only while the list can
+   actually move that way. A list that fits (a photo, a short form), or one
+   already at its top or bottom, hands the gesture to the page behind on iOS
+   whatever overscroll-behavior says, so swallow it. */
+let touchY = 0, touchX = 0;
+const canScroll = (el, dy) => {
+  if (!el || el.scrollHeight <= el.clientHeight + 1) return false;
+  if (dy < 0) return el.scrollTop > 0;                                   // finger down / wheel up
+  if (dy > 0) return el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+  return true;
+};
 const blockPageScroll = (e) => {
   if (!document.body.classList.contains('sheet-open')) return;
-  if (!e.target.closest?.('.sheet-body')) e.preventDefault();
+  const list = e.target.closest?.('.sheet-body');
+  let dy;
+  if (e.type === 'wheel') dy = e.deltaY;
+  else {
+    const t = e.touches[0];
+    const mx = touchX - t.clientX;
+    dy = touchY - t.clientY;
+    touchX = t.clientX; touchY = t.clientY;
+    if (Math.abs(mx) > Math.abs(dy)) return;          // sideways: photo rows, sliders
+  }
+  if (e.target.closest?.('textarea') && canScroll(e.target.closest('textarea'), dy)) return;
+  if (!canScroll(list, dy)) e.preventDefault();
 };
 if (installed) {
+  document.addEventListener('touchstart', (e) => { touchY = e.touches[0].clientY; touchX = e.touches[0].clientX; }, { passive: true });
   document.addEventListener('touchmove', blockPageScroll, { passive: false });
   document.addEventListener('wheel', blockPageScroll, { passive: false });   // iPad trackpad / mouse
 }

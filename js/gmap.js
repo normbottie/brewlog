@@ -20,7 +20,8 @@ export function loadGoogleMaps() {
     if (res.status === 503) throw new Error('The map isn’t set up yet (no Google Maps key on the server)');
     if (!res.ok) throw new Error('Could not load the map — check your connection');
     const cfg = await res.json();
-    if (cfg.mapId) mapId = cfg.mapId;
+    /* The server's custom map style hides place labels; Google's standard
+       dark map (generic map ID) keeps street and place names for bearings. */
     await new Promise((resolve, reject) => {
       window.__brewlogMapsReady = resolve;
       // Google calls this when the key is wrong or not allowed on this site.

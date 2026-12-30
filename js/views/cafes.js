@@ -425,7 +425,13 @@ export async function render(root) {
     const m = htmlMarker(map, { lat: c.lat, lng: c.lng }, pinHtml(c), { title: c.name || 'Untitled' });
     const who = isForeign(c) ? members.get(c.user_id)?.display_name || 'Member' : null;
     m.addListener('click', () => {
-      popup.setContent(`<div class="map-popup"><strong>${esc(c.name || 'Untitled')}</strong><br>
+      /* The name goes in Google's header row, beside its close button, which
+         was otherwise an empty band above the name. */
+      const head = document.createElement('strong');
+      head.className = 'map-popup-name';
+      head.textContent = c.name || 'Untitled';
+      popup.setHeaderContent(head);
+      popup.setContent(`<div class="map-popup">
         <span class="stars">${'★'.repeat(c.rating)}${'☆'.repeat(5 - c.rating)}</span><br>
         ${who ? `<span class="who">rated by ${esc(who)}</span><br>` : ''}
         <a href="#/cafe/${esc(c.id)}">Open</a></div>`);

@@ -344,8 +344,24 @@ export async function render(root, postKey = null) {
     return { destroy() { document.removeEventListener('brewlog:data', onData); } };
   }
 
+  /* The lead photo takes the shape of the photo itself (within limits), so a
+     portrait shot isn't sliced to a letterbox and faces stay in frame. */
+  function fitLead(img) {
+    const tile = img.closest('.fc-ph');
+    const grid = tile?.parentElement;
+    if (!grid || tile !== grid.firstElementChild || grid.classList.contains('n2')) return;
+    const fit = () => {
+      if (!img.naturalWidth || !img.naturalHeight) return;
+      const lo = grid.classList.contains('n1') ? 0.8 : 1;   // 4:5 alone, square above others
+      tile.style.aspectRatio = String(Math.min(16 / 9, Math.max(lo, img.naturalWidth / img.naturalHeight)));
+    };
+    img.addEventListener('load', fit);
+    if (img.complete) fit();
+  }
+
   function loadImages(node, card) {
     if (!card) return;
+    node.querySelectorAll('.fc-photos img').forEach(fitLead);
     if (card.kind === 'brews') {
       /* Photo tiles show the thumbnail at once and then the full photo:
          stretched over half a card, a 320 px thumbnail looks soft on a phone. */
