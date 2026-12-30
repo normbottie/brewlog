@@ -22,9 +22,9 @@ const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
 
 const TABS = [
+  { id: 'feed', label: 'Drip', route: '#/feed', icon: 'drop' },
   { id: 'beans', label: 'Beans', route: '#/beans', icon: 'bean' },
   { id: 'cafes', label: 'Cafés', route: '#/cafes', icon: 'map' },
-  { id: 'feed', label: 'Drip', route: '#/feed', icon: 'drop' },
   { id: 'settings', label: 'Settings', route: '#/settings', icon: 'gear' },
 ];
 
