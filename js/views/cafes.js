@@ -41,10 +41,10 @@ export async function render(root) {
           return [v ? `${v} visited` : '', w ? `${w} want to go` : ''].filter(Boolean).join(' · ') || 'Nothing yet';
         })()}</div>
       </div>
-      <div class="spacer"></div>
-      <button class="icon-btn" data-add aria-label="Add cafe">${icon('plus')}</button>
     </div>
     <div class="view">
+      <!-- not in the top-right corner: a phone's camera cut-out sits right over it (Norm, 2026-12-30) -->
+      <button class="btn-primary btn-block add-cafe-btn" data-add>${icon('plus')} Add a café</button>
       <div id="map"></div>
       <div style="display:flex;gap:9px;margin-top:12px">
         <button class="btn-primary" style="flex:1;white-space:nowrap" data-near>

@@ -1677,3 +1677,5 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 .suggest-row .chip { flex: 0 0 auto; }
 .suggest-picked { margin-top: 12px; font-size: 14px; font-weight: 600; color: var(--tan-bright); }
 .suggest-picked .linky { margin-left: 8px; font-weight: 600; }
+.add-cafe-btn { margin-bottom: 14px; }
+.add-cafe-btn svg { width: 19px; height: 19px; margin-right: 6px; vertical-align: -3px; }
