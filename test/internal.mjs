@@ -220,3 +220,21 @@ test('Bianca can set the tasting compass; only real axes, 0-5 in tenths', async 
   r = await call('POST', '/internal/v1/brews', { id: 'brew-r', bean_id: 'bean-new', ratings: { body: 2.5 } });
   assert.deepEqual(brewRow('brew-r').ratings, { body: 2.5 });
 });
+
+test('Bianca can read a brew\'s compass the way the app reads it', async () => {
+  await call('POST', '/internal/v1/brews', { id: 'brew-2', ratings: { acidity: 4, body: 2.5 } });
+  let r = await call('GET', '/internal/v1/brews/brew-2');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.ratings, { acidity: 4, body: 2.5 });
+  assert.equal(r.body.id, 'brew-2');
+  assert.equal(r.body.updated_at, brewStamp('brew-2'));
+  // never rated, and the old all-3 default, both read as null
+  await call('POST', '/internal/v1/brews', { id: 'brew-2', ratings: {} });
+  assert.equal((await call('GET', '/internal/v1/brews/brew-2')).body.ratings, null);
+  await call('POST', '/internal/v1/brews', { id: 'brew-2', ratings: { aromatics: 3, acidity: 3, sweetness: 3, aftertaste: 3, body: 3 } });
+  assert.equal((await call('GET', '/internal/v1/brews/brew-2')).body.ratings, null);
+  // not there yet, someone else's, no token
+  assert.equal((await call('GET', '/internal/v1/brews/nope')).status, 404);
+  assert.equal((await call('GET', '/internal/v1/brews/brew-x')).status, 404);
+  assert.equal((await call('GET', '/internal/v1/brews/brew-2', undefined, null)).status, 401);
+});

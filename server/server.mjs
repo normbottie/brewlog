@@ -601,6 +601,7 @@ async function handlePlaces(req, res, me) {
                                  them (js/imaging.js brewVariants: full = long side 1280, q .86;
                                  thumb = 320 square centre crop, q .78); the brew's photo, as if taken in Brewlog
      DELETE /internal/v1/brews/<id>/photo                 removes both sizes
+     GET  /internal/v1/brews/<id>  -> { id, ratings: {...} | null, updated_at }   the compass as the app reads it
                                  creates or updates (only the fields sent change) */
 const INTERNAL_PORT = Number(process.env.INTERNAL_PORT || 8092);
 const SERVICE_TOKEN = process.env.BIANCA_SERVICE_TOKEN || '';
@@ -798,6 +799,23 @@ function serviceBrewPhoto(me, id, size, buf) {
   return { ok: true, [which[0]]: url };
 }
 
+/* A brew's compass as the app reads it (js/store.js ratedOf): only scored
+   axes, and the old all-3 default counts as never rated. */
+function serviceGetBrew(me, id) {
+  const r = ID_RE.test(String(id || '')) && db.prepare('select user_id, updated_at, data from rows where tbl = ? and id = ?').get('brews', id);
+  const b = r && JSON.parse(r.data);
+  if (!b || r.user_id !== me.id || b.deleted) throw new HttpError(404, 'No such brew (yet)');
+  const out = {};
+  for (const a of TASTE_AXES) {
+    const v = b.ratings?.[a];
+    if (v === null || v === undefined || v === '' || typeof v === 'boolean') continue;
+    const n = Number(v);
+    if (Number.isFinite(n)) out[a] = Math.max(0, Math.min(5, n));
+  }
+  const legacy = TASTE_AXES.every(a => out[a] === 3);
+  return { id: b.id, ratings: legacy || !Object.keys(out).length ? null : out, updated_at: r.updated_at };
+}
+
 async function routeInternal(req, res) {
   const p = new URL(req.url, 'http://local').pathname;
   if (!tokenOK(req)) throw new HttpError(401, 'Bad service token');
@@ -805,6 +823,8 @@ async function routeInternal(req, res) {
   if (p === '/internal/v1/beans' && req.method === 'GET') return send(res, 200, serviceBeans(me));
   if (p === '/internal/v1/beans' && req.method === 'POST') return send(res, 200, serviceSaveBean(me, await readJSON(req)));
   if (p === '/internal/v1/brews' && req.method === 'POST') return send(res, 200, serviceSaveBrew(me, await readJSON(req)));
+  const one = /^\/internal\/v1\/brews\/([^/]+)$/.exec(p);
+  if (one && req.method === 'GET') return send(res, 200, serviceGetBrew(me, decodeURIComponent(one[1])));
   const ph = /^\/internal\/v1\/brews\/([^/]+)\/photo$/.exec(p);
   if (ph && req.method === 'PUT') {
     const size = new URL(req.url, 'http://local').searchParams.get('size') || 'full';
