@@ -1574,7 +1574,13 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
   border: 1.5px dashed rgba(255,255,255,.22); color: var(--tan); font-size: 12px; font-weight: 600;
 }
 .visit-photos .vp-add svg { width: 22px; height: 22px; }
-.visit-photo-full img { width: 100%; border-radius: 14px; display: block; }
+.visit-photo-full { display: grid; place-items: center; }
+/* the whole photo on screen, however tall: no scrolling to see the bottom */
+.visit-photo-full img {
+  display: block; max-width: 100%; width: auto; height: auto; border-radius: 14px;
+  max-height: calc(100vh - 150px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  max-height: calc(100dvh - 150px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+}
 
 /* ============================================================
    Drip (the feed)

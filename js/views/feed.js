@@ -81,7 +81,7 @@ function body(card, forceOpen = false) {
     const open = forceOpen || state.open.has(card.key);
     return `
       ${withPhoto.length ? `<div class="fc-photos n${Math.min(withPhoto.length, 4)}">${withPhoto.slice(0, 4).map((b, i) =>
-        `<a href="#/brew/${esc(b.id)}" class="fc-ph"><img data-brewimg="${esc(b.id)}" data-size="${i === 0 ? 'full' : 'thumb'}" alt="">
+        `<a href="#/brew/${esc(b.id)}" class="fc-ph"><img data-brewimg="${esc(b.id)}" data-size="full" alt="">
           ${i === 3 && withPhoto.length > 4 ? `<span class="fc-more">+${withPhoto.length - 4}</span>` : ''}</a>`).join('')}</div>` : ''}
       <div class="fc-meta">
         <span class="fc-bag">${esc(card.bean.roaster || '')}${one && one.recipe ? `${card.bean.roaster ? ' · ' : ''}${esc(one.recipe)}` : ''}</span>
@@ -109,7 +109,7 @@ function body(card, forceOpen = false) {
     return `${when}${Number(v.rating) ? `<div class="fc-stars">${stars(Number(v.rating))}</div>` : ''}
       ${v.notes ? `<div class="fc-note">${esc(v.notes)}</div>` : ''}
       ${v.photos?.length ? `<div class="fc-photos n${Math.min(v.photos.length, 4)}">${v.photos.slice(0, 4).map((p, i) =>
-        `<button type="button" class="fc-ph" data-vphoto="${esc(v.id)}:${esc(p.id)}"><img data-vimg="${esc(v.id)}:${esc(p.id)}" data-size="${i === 0 ? 'full' : 'thumb'}" alt="">
+        `<button type="button" class="fc-ph" data-vphoto="${esc(v.id)}:${esc(p.id)}"><img data-vimg="${esc(v.id)}:${esc(p.id)}" data-size="full" alt="">
           ${i === 3 && v.photos.length > 4 ? `<span class="fc-more">+${v.photos.length - 4}</span>` : ''}</button>`).join('')}</div>` : ''}
       ${!Number(v.rating) && !v.notes && !v.photos?.length ? `<div class="fc-sub">${esc(card.cafe.address || '')}</div>` : ''}`;
   }
@@ -347,10 +347,14 @@ export async function render(root, postKey = null) {
   function loadImages(node, card) {
     if (!card) return;
     if (card.kind === 'brews') {
+      /* Photo tiles show the thumbnail at once and then the full photo:
+         stretched over half a card, a 320 px thumbnail looks soft on a phone. */
       node.querySelectorAll('img[data-brewimg]').forEach(async (img) => {
         const b = card.brews.find(x => x.id === img.dataset.brewimg);
-        const url = b && await brewImageURL(b, img.dataset.size === 'full' ? 'full' : 'thumb');
-        if (url) img.src = url;
+        if (!b) return;
+        const t = await brewImageURL(b, 'thumb');
+        if (t && !img.src) img.src = t;
+        if (img.dataset.size === 'full') { const f = await brewImageURL(b, 'full'); if (f) img.src = f; }
       });
     } else if (card.kind === 'bean') {
       const img = node.querySelector('img[data-beanimg]');
@@ -359,8 +363,10 @@ export async function render(root, postKey = null) {
       node.querySelectorAll('img[data-vimg]').forEach(async (img) => {
         const pid = img.dataset.vimg.split(':')[1];
         const p = card.visit.photos.find(x => x.id === pid);
-        const url = p && await visitPhotoURL(card.visit, p, img.dataset.size === 'full' ? 'full' : 'thumb');
-        if (url) img.src = url;
+        if (!p) return;
+        const t = await visitPhotoURL(card.visit, p, 'thumb');
+        if (t && !img.src) img.src = t;
+        if (img.dataset.size === 'full') { const f = await visitPhotoURL(card.visit, p, 'full'); if (f) img.src = f; }
       });
     }
   }

@@ -363,7 +363,7 @@ function checkComment(me, row, owner, prior) {
   row.card_owner = c.owner;
 }
 
-const PUSH_SUBJECT = process.env.PUSH_SUBJECT || 'https://family.norm.network';
+const PUSH_SUBJECT = process.env.PUSH_SUBJECT || 'https://brewlog.norm.network';
 let vapid = null;
 const getVapid = () => (vapid ||= vapidKeys(db));
 

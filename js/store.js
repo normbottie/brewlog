@@ -473,9 +473,13 @@ const brewSrcKey = (id) => `brewsrc:${id}`;
 
 const brewURLs = new Map();   // id -> { url, src, size }
 
-function releaseBrewURL(id) {
-  const c = brewURLs.get(id);
-  if (c) { URL.revokeObjectURL(c.url); brewURLs.delete(id); }
+/* Keyed by id and size: a screen can show a brew's thumbnail and its full
+   photo at once (a feed stack), and one used to revoke the other's URL. */
+function releaseBrewURL(id, size) {
+  for (const sz of size ? [size] : ['thumb', 'full']) {
+    const c = brewURLs.get(`${id}:${sz}`);
+    if (c) { URL.revokeObjectURL(c.url); brewURLs.delete(`${id}:${sz}`); }
+  }
 }
 
 /** Store both sizes for a brew and mark it for upload. */
@@ -500,8 +504,8 @@ export async function brewImageURL(brew, size = 'thumb') {
   const src = (wantFull ? brew.image_url : brew.thumb_url) || '';
   const key = wantFull ? brewFullKey(brew.id) : brewThumbKey(brew.id);
 
-  const cached = brewURLs.get(brew.id);
-  if (cached && cached.size === size && cached.src === src) return cached.url;
+  const cached = brewURLs.get(`${brew.id}:${size}`);
+  if (cached && cached.src === src) return cached.url;
 
   let blob = await getBlob(key);
   if (blob && src && !brew._imgDirty) {
@@ -527,9 +531,9 @@ export async function brewImageURL(brew, size = 'thumb') {
   if (!blob && wantFull) return brewImageURL(brew, 'thumb');
   if (!blob) return null;
 
-  releaseBrewURL(brew.id);
+  releaseBrewURL(brew.id, size);
   const url = URL.createObjectURL(blob);
-  brewURLs.set(brew.id, { url, src, size });
+  brewURLs.set(`${brew.id}:${size}`, { url, src, size });
   return url;
 }
 
