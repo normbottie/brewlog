@@ -352,6 +352,7 @@ export async function render(root, postKey = null) {
     const fit = () => {
       if (!img.naturalWidth || !img.naturalHeight) return;
       tile.style.aspectRatio = String(Math.min(16 / 9, Math.max(0.75, img.naturalWidth / img.naturalHeight)));
+      tile.style.setProperty('--ph-bg', `url("${img.src}")`);
     };
     img.addEventListener('load', fit);
     if (img.complete) fit();

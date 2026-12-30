@@ -1611,6 +1611,14 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 /* When a tile has to crop, keep the upper part: that's where faces are. */
 .fc-photos .fc-ph img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; display: block; }
 .fc-photos .fc-ph img:not([src]) { visibility: hidden; }
+/* One photo: the full width at the same short height, shown whole, with a
+   blurred copy of itself filling the sides instead of blank space. */
+.fc-photos.n1 .fc-ph { width: 100%; aspect-ratio: auto !important; }
+.fc-photos.n1 .fc-ph::before {
+  content: ''; position: absolute; inset: -24px;
+  background: var(--ph-bg, none) center / cover; filter: blur(22px) brightness(.55);
+}
+.fc-photos.n1 .fc-ph img { position: relative; object-fit: contain; object-position: 50% 50%; }
 .fc-more {
   position: absolute; inset: 0; display: grid; place-items: center; font-weight: 700; font-size: 18px;
   color: #fff; background: rgba(20,14,10,.55);
