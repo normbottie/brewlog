@@ -6,7 +6,7 @@
    the cache swapped over, so a page never loads half old, half new modules.
    If anything changed, open pages are told and offer a reload. */
 
-const VERSION = 'brewlog-v39';
+const VERSION = 'brewlog-v40';
 const SHELL = `${VERSION}-shell`;
 
 const SHELL_FILES = [
@@ -116,6 +116,8 @@ function refreshShell() {
     }
     if (!changed) return;
     await Promise.all(fresh.map(([u, res]) => cache.put(u, res)));
+    // look for a new sw.js now too, so both changes land before the reload
+    self.registration.update().catch(() => {});
     const pages = await self.clients.matchAll({ type: 'window' });
     pages.forEach(c => c.postMessage({ type: 'brewlog:updated' }));
   })().catch(() => {}).finally(() => { refreshing = null; });

@@ -229,8 +229,31 @@ function showUpdated() {
   b.id = 'update-pill';
   b.type = 'button';
   b.textContent = 'Brewlog updated · Reload';
-  b.addEventListener('click', () => location.reload());
+  b.addEventListener('click', reloadForUpdate);
   document.body.appendChild(b);
+}
+
+/* The page's files refresh first (sw.js swaps its cache), but a new sw.js is
+   found separately; reloading before it has taken over meant it took over
+   right after, and the pill came back. Fetch and wait for it first, then
+   reload once. */
+let updating = false;
+async function reloadForUpdate() {
+  if (updating) return;
+  updating = true;
+  const pill = document.getElementById('update-pill');
+  if (pill) { pill.disabled = true; pill.textContent = 'Updating…'; }
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    await reg?.update();
+    if (reg?.installing || reg?.waiting) {
+      await new Promise(done => {
+        navigator.serviceWorker.addEventListener('controllerchange', done, { once: true });
+        setTimeout(done, 8000);
+      });
+    }
+  } catch { /* offline or no service worker: a plain reload still helps */ }
+  location.reload();
 }
 
 if ('serviceWorker' in navigator) {
@@ -240,7 +263,7 @@ if ('serviceWorker' in navigator) {
   });
   // a new sw.js took over a page the old one served: that is an update too
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (hadController) showUpdated();
+    if (hadController && !updating) showUpdated();
   });
   /* The installed app usually resumes instead of relaunching, so also look
      for a new version whenever it comes back to the foreground. */
@@ -344,7 +367,7 @@ if ('serviceWorker' in navigator) {
   document.addEventListener('touchend', () => {
     if (y0 >= 0 && dist > ARM) {
       ptr.classList.add('loading');
-      setTimeout(() => location.reload(), 180);
+      setTimeout(() => document.getElementById('update-pill') ? reloadForUpdate() : location.reload(), 180);
     } else {
       ptr.classList.remove('show', 'armed');
     }
