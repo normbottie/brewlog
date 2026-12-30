@@ -21,6 +21,8 @@ let sortBy = 'visited';
 try { if (localStorage.getItem(LS_SORT) === 'name') sortBy = 'name'; } catch {}
 try { scope.shared = localStorage.getItem(LS_SHARED) === '1'; } catch {}
 
+let lastQuery = '';
+
 export async function render(root) {
   const others = sharingMembers();
   if (!others.length) scope.shared = false;
@@ -55,7 +57,7 @@ export async function render(root) {
       <div class="hint" data-nearstatus style="margin-top:8px">Or tap anywhere on the map to drop a pin — you can drag it to fine-tune, and close the sheet to cancel.</div>
       <div class="search-bar" style="margin-top:16px">
         ${icon('search')}
-        <input type="search" placeholder="Search your cafés…" data-q>
+        <input type="search" enterkeyhint="search" placeholder="Search your cafés, or find a new one" data-q>
       </div>
       <div data-findweb></div>
       <div class="scope-toggle" data-sort style="margin-top:12px">
@@ -72,15 +74,18 @@ export async function render(root) {
 
   const listEl = view.querySelector('[data-list]');
   const qEl = view.querySelector('[data-q]');
+  qEl.value = lastQuery;   // a sync redraws this screen; keep what was typed
   const findWeb = view.querySelector('[data-findweb]');
 
   /* The search box only knows about places you've already logged, so give
      the same query somewhere to go when you're looking for one you haven't. */
   function paintFindWeb() {
     const q = qEl.value.trim();
+    // with nothing of yours matching, finding it is the obvious next step
+    const none = q && !cafes.some(c => matches([c.name, c.address, c.notes], q));
     findWeb.innerHTML = q
-      ? `<button class="btn-sm btn-block" data-osm style="margin-top:12px">
-           ${icon('search')} Look up “${esc(q)}” on the map
+      ? `<button class="${none ? 'btn-primary' : 'btn-sm'} btn-block" data-osm style="margin-top:12px">
+           ${icon('search')} Find “${esc(q)}” on Google
          </button>`
       : '';
   }
@@ -114,7 +119,7 @@ export async function render(root) {
     }
     if (!rows.length) {
       listEl.innerHTML = empty('search', 'None of yours match',
-        'You haven’t rated this one yet — look it up on the map to add it.');
+        'Tap Find above (or Search on the keyboard) to look it up and save it to Want to go.');
       return;
     }
     /* Places you mean to try are a different kind of thing from places you
@@ -151,7 +156,14 @@ export async function render(root) {
     }).join('');
   }
 
-  qEl.addEventListener('input', paint);
+  qEl.addEventListener('input', () => { lastQuery = qEl.value; paint(); });
+  // the keyboard's Search key looks it up when none of yours match
+  qEl.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const btn = findWeb.querySelector('[data-osm]');
+    if (btn && !cafes.some(c => matches([c.name, c.address, c.notes], qEl.value))) { qEl.blur(); btn.click(); }
+  });
 
   /* Sort is a view preference, not a data change: repaint the list rather
      than dispatching brewlog:data, which would re-route and rebuild the map. */
@@ -178,7 +190,8 @@ export async function render(root) {
     if (b) location.hash = b.dataset.go;
   });
 
-  view.querySelector('[data-add]').onclick = () => addCafeSheet(null, cafes, paint);
+  view.querySelector('[data-add]').onclick = () =>
+    addCafeSheet(null, cafes, paint, { near: mapRef ? center(mapRef) : null });
 
   const nearStatus = view.querySelector('[data-nearstatus]');
 
@@ -321,7 +334,7 @@ export async function render(root) {
       }
       showNearbySheet(found, cafes, paint, {
         title: `Matches for “${q}”`,
-        hint: 'Tap one to rate it — it gets added to your cafés.',
+        hint: 'Tap Want to go to save one, or tap it to rate a visit.',
       });
     } catch (err) {
       nearStatus.textContent = err.message || 'Could not search for places';
@@ -630,7 +643,7 @@ function showNearbySheet(found, cafes, onDone, opts = {}) {
   });
 }
 
-export function addCafeSheet(seed, cafes, onDone, { back } = {}) {
+export function addCafeSheet(seed, cafes, onDone, { back, near = null } = {}) {
   const cafe = { ...blankCafe(), ...(seed || {}) };
   /* From a Google result: remember what Google said, so a later refresh can
      tell whether the address is still Google's or one you typed. */
@@ -642,7 +655,11 @@ export function addCafeSheet(seed, cafes, onDone, { back } = {}) {
       ${back ? `<button type="button" class="linky back-results" data-back-results>‹ Back to results</button>` : ''}
       <div class="field">
         <label for="c-name">Name</label>
-        <input id="c-name" data-n placeholder="e.g. Sey Coffee" value="${esc(cafe.name || '')}">
+        <div style="display:flex;gap:9px">
+          <input id="c-name" data-n enterkeyhint="search" placeholder="e.g. Sey Coffee" value="${esc(cafe.name || '')}">
+          ${seed ? '' : '<button type="button" class="btn-sm" data-findname style="flex:0 0 auto">Find</button>'}
+        </div>
+        ${seed ? '' : '<div class="hint" data-namehint>Type a name and tap Find to look it up on Google, or fill it in yourself.</div>'}
       </div>
       <div class="field">
         <label for="c-addr">Address</label>
@@ -767,6 +784,31 @@ export function addCafeSheet(seed, cafes, onDone, { back } = {}) {
     };
 
     node.querySelector('[data-back-results]')?.addEventListener('click', () => { close(); back(); });
+
+    /* Looking a café up by name from here: the results sheet replaces this
+       one, and tapping a result comes back to it filled in. */
+    const nameEl = node.querySelector('[data-n]');
+    const findName = node.querySelector('[data-findname]');
+    const runFindName = async () => {
+      const q = nameEl.value.trim();
+      const hintEl = node.querySelector('[data-namehint]');
+      if (!q) { toast('Type a name first'); return; }
+      findName.disabled = true;
+      hintEl.innerHTML = '<span class="busy"><span class="spinner"></span>Looking it up…</span>';
+      try {
+        const found = await searchPlacesByName(q, near);
+        if (!found.length) { hintEl.textContent = `Nothing matches “${q}”. Fill it in yourself below.`; return; }
+        close();
+        showNearbySheet(found, cafes, onDone, {
+          title: `Matches for “${q}”`,
+          hint: 'Tap Want to go to save one, or tap it to rate a visit.',
+        });
+      } catch (err) {
+        hintEl.textContent = err.message || 'Could not look that up';
+      } finally { findName.disabled = false; }
+    };
+    findName?.addEventListener('click', runFindName);
+    if (findName) nameEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runFindName(); } });
 
     return node;
   });
