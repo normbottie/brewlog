@@ -139,9 +139,9 @@ export function render(root) {
       await saveMyProfile({ display_name: name, share_log: shareEl.checked });
       await finishOnboarding();
       /* replace, not push: Back should never return to setup */
-      location.replace('#/beans');
-      // the hash may already be #/beans, in which case nothing would route
-      if (!/#\/beans/.test(location.hash)) location.hash = '#/beans';
+      location.replace('#/feed');
+      // the hash may already be #/feed, in which case nothing would route
+      if (!/#\/feed/.test(location.hash)) location.hash = '#/feed';
       else document.dispatchEvent(new CustomEvent('brewlog:data'));
     } catch (err) {
       status.textContent = (err.message || 'Could not save that') +

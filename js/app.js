@@ -131,13 +131,13 @@ async function doRoute() {
 
   tabbar.hidden = false;
 
-  const hash = location.hash || '#/beans';
+  const hash = location.hash || '#/feed';
   let match = null;
   for (const [re, fn] of ROUTES) {
     const m = re.exec(hash);
     if (m) { match = fn(m); break; }
   }
-  if (!match) { location.replace('#/beans'); return; }
+  if (!match) { location.replace('#/feed'); return; }
   noteRoute(hash);
 
   if (current && current.destroy) { try { current.destroy(); } catch {} }
@@ -170,7 +170,7 @@ document.addEventListener('brewlog:navigate', e => { location.hash = e.detail; }
    Editors are deliberately excluded: a redraw would discard the edit. */
 const REFRESHABLE = /^#\/(beans\/?|cafes\/?|feed\/?|bean\/[^/]+|cafe\/[^/]+|brew\/[^/]+|roaster\/[^/]+)$/;
 document.addEventListener('brewlog:data', () => {
-  if (REFRESHABLE.test(location.hash || '#/beans')) route();
+  if (REFRESHABLE.test(location.hash || '#/feed')) route();
 });
 
 /* Sync status, wherever a view draws one.
@@ -362,6 +362,17 @@ if ('serviceWorker' in navigator) {
    draw from it straight away and let the check finish in the background: if
    the answer differs (signed out, another account), onAuthChange re-routes.
    Only a device with no cached identity waits for the answer. */
+/* Drip is the first screen now. A Home Screen app added earlier keeps the
+   start page it was added with (#/beans), so on a fresh launch send that one
+   on to Drip; navigating to Beans afterwards is untouched. */
+try {
+  const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  if (installed && !sessionStorage.getItem('brewlog:launched') && /^#\/beans\/?$/.test(location.hash)) {
+    history.replaceState(history.state, '', '#/feed');
+  }
+  sessionStorage.setItem('brewlog:launched', '1');
+} catch {}
+
 const whoAmI = captureSession()
   .then(ok => { if (ok) toast('Signed in'); })
   .catch(err => { toast(err.message || 'Sign-in failed', 6000); });

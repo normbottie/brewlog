@@ -2,7 +2,7 @@
   "name": "Brewlog — Coffee Tasting Journal",
   "short_name": "Brewlog",
   "description": "Log coffee bags, rate how they taste, and keep track of the cafes you drink at.",
-  "start_url": "./index.html#/beans",
+  "start_url": "./index.html#/feed",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
