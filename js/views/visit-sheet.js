@@ -6,7 +6,7 @@ import {
   blankVisit, saveVisit, removeVisit, visitPhotoURL, VISIT_PHOTOS_MAX,
 } from '../store.js';
 import { h, esc, icon, stars, bindStars, toast, confirmSheet, sheet } from '../ui.js';
-import { brewVariants, photoTakenOn } from '../imaging.js';
+import { brewVariants, photoMeta } from '../imaging.js';
 
 export function visitSheet(cafe, existing, onDone) {
   const isNew = !existing;
@@ -90,13 +90,14 @@ export function visitSheet(cafe, existing, onDone) {
  * taken (the earliest on a tie). It only changes the date on its own while
  * nobody has touched the field; otherwise it offers the photo's day.
  */
-export function bindPhotoDate(node, picker, visit, added, urls, auto = true) {
+export function bindPhotoDate(node, picker, visit, added, urls, auto = true, { onPhotos } = {}) {
   const dateEl = node.querySelector('[data-date]');
   const hintEl = node.querySelector('[data-datehint]');
   let touched = !auto;
   dateEl.addEventListener('input', () => { touched = true; if (hintEl) hintEl.innerHTML = ''; });
   const pretty = (d) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
   picker(node, visit, added, urls, {
+    onPhotos,
     onTaken(days) {
       if (!days.length || !hintEl) return;
       const n = new Map();
@@ -118,7 +119,7 @@ export function bindPhotoDate(node, picker, visit, added, urls, auto = true) {
 }
 
 /** The photo tiles of a visit: kept ones from `visit.photos`, new ones pushed to `added`. */
-export function photoPicker(node, visit, added, urls = [], { onTaken } = {}) {
+export function photoPicker(node, visit, added, urls = [], { onTaken, onPhotos } = {}) {
   const grid = node.querySelector('[data-photos]');
   const fileEl = node.querySelector('[data-file]');
   const imgStatus = node.querySelector('[data-imgstatus]');
@@ -161,10 +162,10 @@ export function photoPicker(node, visit, added, urls = [], { onTaken } = {}) {
     imgStatus.innerHTML = '<span class="busy"><span class="spinner"></span>Preparing…</span>';
     for (const file of files.slice(0, room)) {
       try {
-        const [v, taken] = await Promise.all([brewVariants(file), photoTakenOn(file)]);
+        const [v, meta] = await Promise.all([brewVariants(file), photoMeta(file)]);
         const url = URL.createObjectURL(v.thumb);
         urls.push(url);
-        added.push({ ...v, url, taken });
+        added.push({ ...v, url, taken: meta.day, loc: meta.lat !== null ? { lat: meta.lat, lng: meta.lng } : null });
       } catch (err) {
         toast(err.message || 'Could not read a photo');
       }
@@ -172,6 +173,7 @@ export function photoPicker(node, visit, added, urls = [], { onTaken } = {}) {
     imgStatus.textContent = '';
     paint();
     onTaken?.(added.map(p => p.taken).filter(Boolean));
+    onPhotos?.(added);
   };
 }
 

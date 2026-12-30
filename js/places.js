@@ -151,11 +151,11 @@ const googleTags = (types = []) =>
  * Cafes near a point: Google first, OpenStreetMap if Google isn't available.
  * @returns {Promise<Array<{osm_id, name, address, lat, lng, distance, tags}>>}
  */
-export async function nearbyCafes({ lat, lng }, radius = 1500) {
+export async function nearbyCafes({ lat, lng }, radius = 1500, { chains = false } = {}) {
   const g = await googlePlaces({ mode: 'nearby', lat, lng, radius });
   if (g) {
     return g
-      .filter(p => !isChain({ name: p.name }))
+      .filter(p => chains || !isChain({ name: p.name }))
       .map(p => ({
         osm_id: `google/${p.id}`,
         source: 'google',

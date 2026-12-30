@@ -655,6 +655,11 @@ export function addCafeSheet(seed, cafes, onDone, { back, near = null } = {}) {
   return sheet('Add a café', (close) => {
     const node = h(`<div>
       ${back ? `<button type="button" class="linky back-results" data-back-results>‹ Back to results</button>` : ''}
+      ${seed ? '' : `<div class="from-photo">
+        <button type="button" class="btn-primary btn-block" data-fromphoto>${icon('camera')} Start from a photo</button>
+        <div class="hint" style="margin-top:7px">Pick a photo from the visit and Brewlog suggests the cafés closest to where it was taken.</div>
+        <div data-suggest></div>
+      </div>`}
       <div class="field">
         <label for="c-name">Name</label>
         <div style="display:flex;gap:9px">
@@ -725,7 +730,77 @@ export function addCafeSheet(seed, cafes, onDone, { back, near = null } = {}) {
     const notesEl = node.querySelector('[data-notes]');
     const visitDraft = { id: 'new', photos: [] };
     const addedPhotos = [];
-    bindPhotoDate(node, photoPicker, visitDraft, addedPhotos, [], true);
+    /* Starting from a photo: its GPS (or, without one, where you are now)
+       finds the cafés closest to it. Picking one fills the form; picking one
+       that's already yours logs the visit there instead of adding it twice. */
+    let existingTarget = null;
+    const suggestEl = node.querySelector('[data-suggest]');
+    const looked = new Set();
+    const already = (c) => cafes.find(x => !x.deleted && Number.isFinite(x.lat) &&
+      distanceMeters({ lat: x.lat, lng: x.lng }, { lat: c.lat, lng: c.lng }) < 60);
+    async function suggestNear(point, from) {
+      const key = `${point.lat.toFixed(4)},${point.lng.toFixed(4)}`;
+      if (looked.has(key)) return;
+      looked.add(key);
+      suggestEl.innerHTML = `<div class="hint suggest-status"><span class="busy"><span class="spinner"></span>Finding cafés near ${from}…</span></div>`;
+      let found = [];
+      try {
+        found = await nearbyCafes(point, 150, { chains: true });
+        if (!found.length) found = await nearbyCafes(point, 600, { chains: true });
+      } catch (err) {
+        suggestEl.innerHTML = `<div class="hint suggest-status">${esc(err.message || 'Could not look for cafés')}</div>`;
+        return;
+      }
+      if (!node.isConnected) return;
+      if (!found.length) {
+        suggestEl.innerHTML = `<div class="hint suggest-status">No cafés found near ${from}. Type the name and tap Find, or fill it in yourself.</div>`;
+        return;
+      }
+      const list = found.slice(0, 6);
+      suggestEl.innerHTML = `<div class="hint suggest-status">Closest to ${from}:</div>
+        ${list.map((c, i) => {
+          const mine = already(c);
+          return `<button type="button" class="glass cafe-row suggest-row" data-pick="${i}">
+            <div class="body"><div class="nm">${esc(c.name)}</div>
+              <div class="addr">${esc(c.address || '')}</div>
+              ${mine ? `<div class="hint" style="margin:3px 0 0">Already in your cafés</div>` : googleLine(c)}</div>
+            ${Number.isFinite(c.distance) ? `<div class="chip chip-muted">${esc(formatDistance(c.distance))}</div>` : ''}
+          </button>`;
+        }).join('')}`;
+      suggestEl.onclick = (e) => {
+        if (e.target.closest('a[href]')) return;
+        const b = e.target.closest('[data-pick]');
+        if (!b) return;
+        const c = list[Number(b.dataset.pick)];
+        const mine = already(c);
+        existingTarget = mine || null;
+        nameEl.value = mine ? mine.name : c.name;
+        addrEl.value = mine ? (mine.address || '') : (c.address || '');
+        if (!mine) {
+          Object.assign(cafe, { lat: c.lat, lng: c.lng });
+          if (c.source === 'google' && c.place_id) cafe.place_id = c.place_id; else delete cafe.place_id;
+          geoHint.textContent = `Pin set: ${c.lat.toFixed(4)}, ${c.lng.toFixed(4)}`;
+        }
+        suggestEl.innerHTML = `<div class="suggest-picked">✓ ${esc(nameEl.value)}${mine
+          ? ' · already in your cafés, so this logs a visit there' : ''}
+          <button type="button" class="linky" data-unpick>Change</button></div>`;
+        suggestEl.querySelector('[data-unpick]').onclick = () => { existingTarget = null; looked.delete(key); suggestNear(point, from); };
+      };
+    }
+    function onPhotos(photos) {
+      if (!suggestEl || existingTarget || nameEl.value.trim()) return;
+      const withLoc = photos.find(p => p.loc);
+      if (withLoc) { suggestNear(withLoc.loc, 'where your photo was taken'); return; }
+      if (!photos.length || suggestEl.querySelector('[data-here]')) return;
+      suggestEl.innerHTML = `<div class="hint suggest-status">This photo has no location saved in it.
+        <button type="button" class="linky" data-here>Use where I am now</button></div>`;
+      suggestEl.querySelector('[data-here]').onclick = async () => {
+        try { suggestNear(await locate(), 'you'); }
+        catch (err) { suggestEl.innerHTML = `<div class="hint suggest-status">${esc(err.message)}</div>`; }
+      };
+    }
+    node.querySelector('[data-fromphoto]')?.addEventListener('click', () => node.querySelector('[data-file]').click());
+    bindPhotoDate(node, photoPicker, visitDraft, addedPhotos, [], true, { onPhotos });
     wantEl.addEventListener('change', () => {
       visitFields.hidden = wantEl.checked;
       node.querySelector('[data-noteslabel]').textContent = wantEl.checked ? 'Notes' : 'Note';
@@ -792,6 +867,14 @@ export function addCafeSheet(seed, cafes, onDone, { back, near = null } = {}) {
       // no visit date is what marks it as somewhere you still mean to go
       cafe.visited_on = wantEl.checked ? '' : visitedOn;
       if (!cafe.name) { toast('Give the café a name'); return; }
+      if (existingTarget && !wantEl.checked) {
+        await saveVisit({ ...blankVisit(existingTarget.id), visited_on: visitedOn, rating: cafe.rating, notes: note }, addedPhotos);
+        close();
+        toast(`Visit logged at ${existingTarget.name}`);
+        onDone && onDone();
+        location.hash = `#/cafe/${existingTarget.id}`;
+        return;
+      }
       await saveCafe(cafe);
       // rating it here is its first visit
       if (!wantEl.checked) {

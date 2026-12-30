@@ -974,29 +974,37 @@ export async function apiStudio(img, opts = {}) {
  * that keeps this date even when it drops the location.
  */
 export async function photoTakenOn(file) {
-  try {
-    const buf = new DataView(await file.slice(0, 256 * 1024).arrayBuffer());
-    return exifDate(buf);
-  } catch { return null; }
+  return (await photoMeta(file)).day;
 }
 
-export function exifDate(v) {
-  if (v.byteLength < 4 || v.getUint16(0) !== 0xFFD8) return null;
+/** { day, lat, lng } from a photo's EXIF; each null when it isn't there. */
+export async function photoMeta(file) {
+  try {
+    const buf = new DataView(await file.slice(0, 256 * 1024).arrayBuffer());
+    return exifMeta(buf);
+  } catch { return { day: null, lat: null, lng: null }; }
+}
+
+export const exifDate = (v) => exifMeta(v).day;
+
+export function exifMeta(v) {
+  const none = { day: null, lat: null, lng: null };
+  if (v.byteLength < 4 || v.getUint16(0) !== 0xFFD8) return none;
   let o = 2;
   while (o + 4 <= v.byteLength) {
-    if (v.getUint8(o) !== 0xFF) return null;
+    if (v.getUint8(o) !== 0xFF) return none;
     const marker = v.getUint8(o + 1);
     const len = v.getUint16(o + 2);
     if (marker === 0xE1 && o + 10 <= v.byteLength && v.getUint32(o + 4) === 0x45786966) {   // "Exif"
-      return tiffDate(v, o + 10, Math.min(v.byteLength, o + 2 + len));
+      return tiffMeta(v, o + 10, Math.min(v.byteLength, o + 2 + len));
     }
-    if (marker === 0xDA) return null;   // image data starts: no EXIF ahead
+    if (marker === 0xDA) return none;   // image data starts: no EXIF ahead
     o += 2 + len;
   }
-  return null;
+  return none;
 }
 
-function tiffDate(v, t, end) {
+function tiffMeta(v, t, end) {
   const le = v.getUint16(t) === 0x4949;
   const u16 = (p) => v.getUint16(p, le), u32 = (p) => v.getUint32(p, le);
   const ascii = (p, n) => { let s = ''; for (let i = 0; i < n && p + i < end; i++) { const c = v.getUint8(p + i); if (!c) break; s += String.fromCharCode(c); } return s; };
@@ -1010,6 +1018,10 @@ function tiffDate(v, t, end) {
       const tag = u16(e), type = u16(e + 2), count = u32(e + 4);
       if (type === 2) out[tag] = ascii(count <= 4 ? e + 8 : t + u32(e + 8), count);
       else if (type === 4) out[tag] = u32(e + 8);
+      else if (type === 5 && count === 3) {   // degrees, minutes, seconds as rationals
+        const at = t + u32(e + 8);
+        if (at + 24 <= end) out[tag] = [0, 1, 2].map(k => { const d = u32(at + k * 8 + 4); return d ? u32(at + k * 8) / d : NaN; });
+      }
     }
     return out;
   };
@@ -1017,6 +1029,14 @@ function tiffDate(v, t, end) {
   const exif = ifd0[0x8769] ? read(ifd0[0x8769]) : {};
   const raw = exif[0x9003] || exif[0x9004] || ifd0[0x0132] || '';
   const m = /^(\d{4}):(\d{2}):(\d{2})/.exec(raw);
-  if (!m || m[1] === '0000') return null;
-  return `${m[1]}-${m[2]}-${m[3]}`;
+  const day = m && m[1] !== '0000' ? `${m[1]}-${m[2]}-${m[3]}` : null;
+  let lat = null, lng = null;
+  const gps = ifd0[0x8825] ? read(ifd0[0x8825]) : {};
+  const deg = (a) => (Array.isArray(a) && a.every(Number.isFinite) ? a[0] + a[1] / 60 + a[2] / 3600 : null);
+  const la = deg(gps[2]), lo = deg(gps[4]);
+  if (la !== null && lo !== null && !(la === 0 && lo === 0) && Math.abs(la) <= 90 && Math.abs(lo) <= 180) {
+    lat = gps[1] === 'S' ? -la : la;
+    lng = gps[3] === 'W' ? -lo : lo;
+  }
+  return { day, lat, lng };
 }

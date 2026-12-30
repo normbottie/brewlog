@@ -1670,3 +1670,10 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 .comment-form button { flex: 0 0 auto; min-height: 44px; padding: 0 18px; }
 .fc-when { display: inline-flex; align-items: center; gap: 6px; margin-top: 9px; font-size: 13px; color: var(--tan-bright); font-weight: 600; }
 .fc-when svg { width: 15px; height: 15px; }
+.from-photo { margin-bottom: 18px; }
+.from-photo .btn-primary svg { width: 19px; height: 19px; margin-right: 6px; vertical-align: -3px; }
+.suggest-status { margin-top: 12px; }
+.suggest-row { margin: 8px 0 0; padding: 11px 13px; }
+.suggest-row .chip { flex: 0 0 auto; }
+.suggest-picked { margin-top: 12px; font-size: 14px; font-weight: 600; color: var(--tan-bright); }
+.suggest-picked .linky { margin-left: 8px; font-weight: 600; }
