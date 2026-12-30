@@ -595,7 +595,8 @@ async function handlePlaces(req, res, me) {
    authenticates it; with no secret set, the listener doesn't start. Rows go
    through upsertRows, so stamp() orders them and phones pull them on sync.
      GET  /internal/v1/beans    -> [{ id, name, roaster, last_used }] newest use first
-     POST /internal/v1/brews    { id, bean_id, brewed_on, method, grind, recipe, verdict, notes, deleted }
+     POST /internal/v1/brews    { id, bean_id, brewed_on, method, grind, recipe, verdict, notes, deleted,
+                                   ratings: { aromatics?, acidity?, sweetness?, aftertaste?, body? } (0-5, tenths) }
      PUT  /internal/v1/brews/<id>/photo?size=full|thumb   body: the JPEG, made the way the brew sheet makes
                                  them (js/imaging.js brewVariants: full = long side 1280, q .86;
                                  thumb = 320 square centre crop, q .78); the brew's photo, as if taken in Brewlog
@@ -604,13 +605,31 @@ async function handlePlaces(req, res, me) {
 const INTERNAL_PORT = Number(process.env.INTERNAL_PORT || 8092);
 const SERVICE_TOKEN = process.env.BIANCA_SERVICE_TOKEN || '';
 const SERVICE_EMAIL = (process.env.BIANCA_SERVICE_EMAIL || ADMIN_EMAIL).trim().toLowerCase();
-const BREW_FIELDS = ['bean_id', 'brewed_on', 'method', 'grind', 'recipe', 'verdict', 'notes', 'deleted', 'shot'];
+const BREW_FIELDS = ['bean_id', 'brewed_on', 'method', 'grind', 'recipe', 'verdict', 'notes', 'deleted', 'shot', 'ratings'];
 const SHOT_SERIES = ['t', 'p', 'w', 'f'];   // seconds, pressure (bar), weight (g), flow (g/s)
 const SHOT_MAX_POINTS = 600;
 
 /* The espresso machine's record of the pull, drawn as a graph on the brew page:
    { seconds, yield_g, dose_g, peak_bar, url, t: [...], p: [...], w: [...], f: [...] }.
    Numbers or null only, every series as long as t, and the link must be http(s). null clears it. */
+/* The tasting compass, as the brew sheet stores it: only the axes that were
+   scored, each 0-5 in tenths. {} (or null) means not rated; the whole object
+   replaces the brew's, so an axis left out is unscored. */
+const TASTE_AXES = ['aromatics', 'acidity', 'sweetness', 'aftertaste', 'body'];
+function cleanRatings(v) {
+  if (v === null) return {};
+  if (typeof v !== 'object' || Array.isArray(v)) throw new HttpError(400, 'ratings must be an object');
+  const out = {};
+  for (const [k, x] of Object.entries(v)) {
+    if (!TASTE_AXES.includes(k)) throw new HttpError(400, `ratings: unknown axis ${k}`);
+    if (x === null || x === undefined) continue;
+    const n = Number(x);
+    if (typeof x === 'boolean' || x === '' || !Number.isFinite(n) || n < 0 || n > 5) throw new HttpError(400, `ratings.${k} must be 0-5`);
+    out[k] = Math.round(n * 10) / 10;
+  }
+  return out;
+}
+
 function cleanShot(v) {
   if (v === null) return null;
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new HttpError(400, 'shot must be an object or null');
@@ -692,6 +711,7 @@ export function serviceSaveBrew(me, body) {
     if (k in row) row[k] = String(row[k] ?? '').slice(0, k === 'notes' ? 4000 : 200);
   }
   if ('shot' in row) row.shot = cleanShot(row.shot);
+  if ('ratings' in row) row.ratings = cleanRatings(row.ratings);
   const beanId = row.bean_id ?? (existing && JSON.parse(existing.data).bean_id);
   const bean = beanId && db.prepare('select user_id, data from rows where tbl = ? and id = ?').get('beans', String(beanId));
   if (!bean || bean.user_id !== me.id) throw new HttpError(400, 'Unknown bean');

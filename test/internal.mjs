@@ -202,3 +202,21 @@ test('Bianca can set, replace and remove a brew\'s cup photo', async () => {
   assert.equal(b.image_url, ''); assert.equal(b.thumb_url, '');
   assert.ok(!fs.existsSync(path.join(dir, 'images', NORM, 'brew-brew-1.jpg')));
 });
+
+test('Bianca can set the tasting compass; only real axes, 0-5 in tenths', async () => {
+  let r = await call('POST', '/internal/v1/brews', { id: 'brew-2', ratings: { acidity: 4.25, body: 3 } });
+  assert.equal(r.status, 200);
+  assert.deepEqual(brewRow('brew-2').ratings, { acidity: 4.3, body: 3 });
+  assert.equal(brewRow('brew-2').method, 'V60', 'other fields untouched');
+  // the whole compass is replaced: an axis left out is unscored
+  await call('POST', '/internal/v1/brews', { id: 'brew-2', ratings: { sweetness: 0, aromatics: null } });
+  assert.deepEqual(brewRow('brew-2').ratings, { sweetness: 0 });
+  await call('POST', '/internal/v1/brews', { id: 'brew-2', ratings: null });
+  assert.deepEqual(brewRow('brew-2').ratings, {});
+  for (const bad of [{ acidity: 6 }, { acidity: -1 }, { acidity: 'x' }, { acidity: true }, { flavour: 3 }, [3], 'high']) {
+    assert.equal((await call('POST', '/internal/v1/brews', { id: 'brew-2', ratings: bad })).status, 400, JSON.stringify(bad));
+  }
+  // a new brew made by Bianca with ratings keeps them, not the blank default
+  r = await call('POST', '/internal/v1/brews', { id: 'brew-r', bean_id: 'bean-new', ratings: { body: 2.5 } });
+  assert.deepEqual(brewRow('brew-r').ratings, { body: 2.5 });
+});
