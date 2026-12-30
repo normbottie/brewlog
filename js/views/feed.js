@@ -15,7 +15,10 @@ import { showVisitPhoto } from './visit-sheet.js';
 import { buildFeed, ago, localDayOf } from '../feed.js';
 
 const PAGE = 30;
-const state = { shown: PAGE, open: new Set() };
+const LS_ORDER = 'brewlog.feed.order';
+const state = { shown: PAGE, open: new Set(), order: (() => {
+  try { return localStorage.getItem(LS_ORDER) === 'happened' ? 'happened' : 'posted'; } catch { return 'posted'; }
+})() };
 
 function stackAverage(brews) {
   const out = {};
@@ -101,7 +104,7 @@ function body(card, forceOpen = false) {
     const v = card.visit;
     /* Posts sit where they were posted (that's when they're news); a visit
        logged later says when it really was. */
-    const when = v.visited_on && v.visited_on !== localDayOf(card.at)
+    const when = state.order === 'posted' && v.visited_on && v.visited_on !== localDayOf(card.at)
       ? `<div class="fc-when">${icon('calendar')}Visited ${esc(visitDay(v.visited_on, card.at))}</div>` : '';
     return `${when}${Number(v.rating) ? `<div class="fc-stars">${stars(Number(v.rating))}</div>` : ''}
       ${v.notes ? `<div class="fc-note">${esc(v.notes)}</div>` : ''}
@@ -120,7 +123,7 @@ export async function render(root, postKey = null) {
   const [beans, cafes, brews, visits] = await Promise.all([
     listBeans({ shared: true }), listCafes({ shared: true }), idb.all('brews'), allVisits(),
   ]);
-  const all = buildFeed({ beans, cafes, brews, visits });
+  const all = buildFeed({ beans, cafes, brews, visits, order: state.order });
   const me_ = userId();
   // rows logged here and not yet synced have no owner yet: they're yours
   all.forEach(c => { if (!c.user_id) c.user_id = me_; });
@@ -141,10 +144,25 @@ export async function render(root, postKey = null) {
   </div>` : `<div>
     <div class="topbar"><div><h1>Drip</h1>
       <div class="sub">${others ? 'What everyone’s been drinking' : 'What you’ve been drinking'}</div></div></div>
-    <div class="view" data-list></div>
+    <div class="view">
+      <div class="scope-toggle feed-order" data-order role="group" aria-label="Order">
+        <button data-o="posted" aria-pressed="${state.order === 'posted'}">Newest posts</button>
+        <button data-o="happened" aria-pressed="${state.order === 'happened'}">When it happened</button>
+      </div>
+      <div data-list></div>
+    </div>
   </div>`);
   const list = view.querySelector('[data-list]');
   view.querySelector('[data-back]')?.addEventListener('click', () => goBack('#/feed'));
+  view.querySelector('[data-order]')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-o]');
+    if (!b || b.dataset.o === state.order) return;
+    state.order = b.dataset.o;
+    state.shown = PAGE;
+    try { localStorage.setItem(LS_ORDER, state.order); } catch {}
+    window.scrollTo(0, 0);
+    document.dispatchEvent(new CustomEvent('brewlog:data'));
+  });
 
   if (postKey && !cards.length) {
     list.innerHTML = empty('drop', 'Post not found', 'It may have been deleted, or it’s no longer shared with you.');
@@ -161,7 +179,8 @@ export async function render(root, postKey = null) {
   const cardHTML = (c) => `<article class="glass feed-card ${postKey ? 'is-post' : ''}" data-key="${esc(c.key)}">
       <header class="fc-head">${ownerBadge(members.get(c.user_id), { compact: true })}
         <span class="fc-line">${headline(c, who(c.user_id))}</span>
-        <time class="fc-ago" datetime="${c.at.toISOString()}">${esc(ago(c.at, now))}</time></header>
+        ${(() => { const t = state.order === 'happened' && !postKey ? c.happened : c.at;
+          return `<time class="fc-ago" datetime="${t.toISOString()}">${esc(ago(t, now))}</time>`; })()}</header>
       ${body(c, !!postKey)}
       ${heartRow(c.key)}
     </article>`;

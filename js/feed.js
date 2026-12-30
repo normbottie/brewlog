@@ -28,7 +28,15 @@ export const isWish = (c) => !!c && !c.visited_on && !Number(c.rating);
 /**
  * @returns cards, newest first: { key, kind: 'brews'|'bean'|'visit'|'wish', user_id, at: Date, ... }
  */
-export function buildFeed({ beans = [], cafes = [], brews = [], visits = [] }) {
+export const FEED_ORDERS = ['posted', 'happened'];
+
+/**
+ * order 'posted': by when each was logged (a visit logged today for last week
+ * is news today). 'happened': by when it really was. `at` is always the
+ * posting time and `happened` the real one; brews, bags and want-to-go are
+ * the same either way.
+ */
+export function buildFeed({ beans = [], cafes = [], brews = [], visits = [], order = 'posted' }) {
   const beanById = new Map(beans.filter(b => !b.deleted).map(b => [b.id, b]));
   const cafeById = new Map(cafes.filter(c => !c.deleted).map(c => [c.id, c]));
   const cards = [];
@@ -80,7 +88,9 @@ export function buildFeed({ beans = [], cafes = [], brews = [], visits = [] }) {
     const cafe = cafeById.get(v.cafe_id);
     if (!cafe) continue;
     const at = v.migrated && v.visited_on ? new Date(`${v.visited_on}T12:00:00`) : new Date(v.created_at || 0);
-    cards.push({ key: `visit:${v.id}`, kind: 'visit', user_id: v.user_id, at, visit: v, cafe });
+    // the visit's day, at the time it was logged if that was the same day
+    const happened = !v.visited_on || (!isNaN(at) && v.visited_on === localDayOf(at)) ? at : new Date(`${v.visited_on}T12:00:00`);
+    cards.push({ key: `visit:${v.id}`, kind: 'visit', user_id: v.user_id, at, happened, visit: v, cafe });
   }
 
   // ---- want to go
@@ -89,7 +99,9 @@ export function buildFeed({ beans = [], cafes = [], brews = [], visits = [] }) {
     cards.push({ key: `wish:${cafe.id}`, kind: 'wish', user_id: cafe.user_id, at: new Date(cafe.created_at || 0), cafe });
   }
 
-  return cards.filter(c => !isNaN(c.at)).sort((a, b) => b.at - a.at);
+  for (const c of cards) if (!c.happened || isNaN(c.happened)) c.happened = c.at;
+  const key = order === 'happened' ? 'happened' : 'at';
+  return cards.filter(c => !isNaN(c.at)).sort((a, b) => b[key] - a[key] || b.at - a.at);
 }
 
 /** "just now", "12 min", "3 h", "Yesterday", "Mon", "Dec 3", "Dec 3, 2025". */

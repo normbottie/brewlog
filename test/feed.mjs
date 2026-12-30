@@ -62,3 +62,17 @@ test('visits, want to go, backdated brew', () => {
   const b = cards.find(c => c.kind === 'brews');
   assert.equal(b.at.getDate(), 25);
 });
+
+test('order: posted vs when it happened', () => {
+  const cafes = [{ id: 'c1', user_id: N, name: 'Talia', rating: 5, visited_on: '2026-12-20', created_at: '2026-12-01T00:00:00Z' }];
+  const visits = [{ id: 'v1', user_id: N, cafe_id: 'c1', visited_on: '2026-12-20', created_at: '2026-12-30T19:00:00Z' }];
+  const brews = [brew('a', '2026-12-25T15:00:00Z')];
+  const posted = buildFeed({ beans: [bean('a')], cafes, visits, brews });
+  assert.deepEqual(posted.map(c => c.kind), ['visit', 'brews', 'bean']);
+  const real = buildFeed({ beans: [bean('a')], cafes, visits, brews, order: 'happened' });
+  assert.deepEqual(real.map(c => c.kind), ['brews', 'visit', 'bean']);
+  assert.equal(real[1].happened.getDate(), 20);
+  // a visit logged on the day keeps its time
+  const same = buildFeed({ cafes, visits: [{ ...visits[0], visited_on: '2026-12-30' }], order: 'happened' });
+  assert.equal(same[0].happened.toISOString(), '2026-12-30T19:00:00.000Z');
+});
