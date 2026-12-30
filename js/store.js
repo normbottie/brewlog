@@ -362,7 +362,7 @@ export function blankBrew(beanId, method = '') {
   return {
     id: uid(),
     bean_id: beanId,
-    brewed_on: new Date().toISOString().slice(0, 10),
+    brewed_on: localDay(),
     method,
     grind: '',
     recipe: '',

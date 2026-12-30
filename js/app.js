@@ -14,6 +14,7 @@ import * as CafeDetail from './views/cafe-detail.js';
 import * as BrewDetail from './views/brew-detail.js';
 import * as Roaster from './views/roaster.js';
 import * as Settings from './views/settings.js';
+import * as Feed from './views/feed.js';
 import * as Lock from './views/lock.js';
 import * as Onboard from './views/onboard.js';
 
@@ -23,6 +24,7 @@ const tabbar = document.getElementById('tabbar');
 const TABS = [
   { id: 'beans', label: 'Beans', route: '#/beans', icon: 'bean' },
   { id: 'cafes', label: 'Cafés', route: '#/cafes', icon: 'map' },
+  { id: 'feed', label: 'Drip', route: '#/feed', icon: 'drop' },
   { id: 'settings', label: 'Settings', route: '#/settings', icon: 'gear' },
 ];
 
@@ -50,6 +52,7 @@ const ROUTES = [
   [/^#\/roaster\/([^/]+)$/, m => ({ view: Roaster, args: [m[1]], tab: 'beans' })],
   [/^#\/cafes\/?$/, () => ({ view: Cafes, args: [], tab: 'cafes' })],
   [/^#\/cafe\/([^/]+)$/, m => ({ view: CafeDetail, args: [m[1]], tab: 'cafes' })],
+  [/^#\/feed\/?$/, () => ({ view: Feed, args: [], tab: 'feed' })],
   [/^#\/settings\/?$/, () => ({ view: Settings, args: [], tab: 'settings' })],
 ];
 
@@ -164,7 +167,7 @@ document.addEventListener('brewlog:navigate', e => { location.hash = e.detail; }
 /* Re-render when a sync brings in new rows. Detail screens are included —
    otherwise an open bean kept showing whatever photo it had at first paint.
    Editors are deliberately excluded: a redraw would discard the edit. */
-const REFRESHABLE = /^#\/(beans\/?|cafes\/?|bean\/[^/]+|cafe\/[^/]+|brew\/[^/]+|roaster\/[^/]+)$/;
+const REFRESHABLE = /^#\/(beans\/?|cafes\/?|feed\/?|bean\/[^/]+|cafe\/[^/]+|brew\/[^/]+|roaster\/[^/]+)$/;
 document.addEventListener('brewlog:data', () => {
   if (REFRESHABLE.test(location.hash || '#/beans')) route();
 });

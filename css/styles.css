@@ -1575,3 +1575,65 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 }
 .visit-photos .vp-add svg { width: 22px; height: 22px; }
 .visit-photo-full img { width: 100%; border-radius: 14px; display: block; }
+
+/* ============================================================
+   Drip (the feed)
+   ============================================================ */
+.feed-card { padding: 14px 15px 13px; border-radius: var(--radius-md); margin-bottom: 12px; }
+.fc-head { display: flex; align-items: flex-start; gap: 9px; }
+.fc-head .owner-badge { flex: 0 0 auto; margin-top: 1px; }
+.fc-line { flex: 1; min-width: 0; font-size: 14.5px; line-height: 1.38; color: var(--text-dim, #d8cfc6); }
+.fc-line b { color: var(--text, #f4ece4); font-weight: 650; }
+.fc-line a { color: var(--tan-bright); text-decoration: none; font-weight: 600; }
+.fc-ago { flex: 0 0 auto; font-size: 12.5px; color: var(--text-faint); margin-top: 2px; }
+.fc-photos { display: grid; gap: 6px; margin-top: 11px; grid-template-columns: repeat(3, 1fr); }
+.fc-photos .fc-ph {
+  position: relative; display: block; border-radius: 12px; overflow: hidden; aspect-ratio: 1/1;
+  background: rgba(255,255,255,.06); border: 0; padding: 0; width: 100%;
+}
+.fc-photos .fc-ph:first-child { grid-column: 1 / -1; aspect-ratio: 16/10; }
+.fc-photos.n2 { grid-template-columns: 1fr 1fr; }
+.fc-photos.n2 .fc-ph:first-child { grid-column: auto; aspect-ratio: 1/1; }
+.fc-photos.n3 .fc-ph:not(:first-child), .fc-photos.n4 .fc-ph:not(:first-child) { aspect-ratio: 1/1; }
+.fc-photos:not(.n1):not(.n2) .fc-ph:not(:first-child) { max-height: 110px; }
+.fc-photos .fc-ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fc-photos .fc-ph img:not([src]) { visibility: hidden; }
+.fc-more {
+  position: absolute; inset: 0; display: grid; place-items: center; font-weight: 700; font-size: 18px;
+  color: #fff; background: rgba(20,14,10,.55);
+}
+.fc-meta { display: flex; align-items: center; gap: 10px; margin-top: 10px; min-height: 30px; }
+.fc-bag { flex: 1; min-width: 0; font-size: 13px; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fc-mix { display: inline-flex; gap: 10px; }
+.fc-verdict { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--tan-bright); }
+.fc-verdict b { font-weight: 650; }
+.fc-radar svg { display: block; }
+.fc-note { margin-top: 9px; font-size: 14px; line-height: 1.42; white-space: pre-wrap; }
+.fc-stars { margin-top: 9px; }
+.fc-sub { display: block; margin-top: 6px; font-size: 13px; color: var(--text-faint); }
+.fc-toggle { margin-top: 8px; font-size: 13.5px; }
+.fc-brews { margin-top: 6px; }
+.fc-brews[hidden] { display: none; }
+.fc-brew {
+  display: flex; align-items: center; gap: 11px; padding: 8px 0; text-decoration: none; color: inherit;
+  border-top: 1px solid rgba(255,255,255,.07);
+}
+.fc-thumb {
+  width: 38px; height: 38px; flex: 0 0 auto; border-radius: 10px; overflow: hidden; display: grid; place-items: center;
+  background: rgba(255,255,255,.06); color: var(--text-faint);
+}
+.fc-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.fc-thumb svg { width: 20px; height: 20px; }
+.fc-brew-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fc-brew-t { font-size: 13px; font-weight: 620; }
+.fc-brew-r { font-size: 12.5px; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fc-bean { display: flex; gap: 12px; align-items: center; margin-top: 11px; text-decoration: none; color: inherit; }
+.fc-bean-img {
+  position: relative; width: 64px; height: 80px; flex: 0 0 auto; border-radius: 12px; overflow: hidden;
+  display: grid; place-items: center; font-weight: 700; font-size: 22px; color: #1B1410;
+  background: linear-gradient(163deg, var(--tan-bright), #A98A62);
+}
+.fc-bean-img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.fc-bean-img img[hidden] { display: none; }
+.fc-title { display: block; font-weight: 640; font-size: 16px; letter-spacing: -.012em; }
+.feed-more { height: 1px; }
