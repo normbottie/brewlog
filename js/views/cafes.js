@@ -4,7 +4,7 @@ import { listCafes, saveCafe, blankCafe, membersById, sharingMembers, isForeign,
 import { h, esc, icon, stars, empty, sheet, toast, bindStars, ownerBadge, memberColor } from '../ui.js';
 import { nearbyCafes, searchPlacesByName, locate, formatDistance, distanceMeters, addressAt, googleDetails } from '../places.js';
 import { clusterLayer } from '../cluster.js';
-import { photoPicker } from './visit-sheet.js';
+import { photoPicker, bindPhotoDate } from './visit-sheet.js';
 import { localDay } from '../store.js';
 import { matches } from '../search.js';
 import {
@@ -689,6 +689,7 @@ export function addCafeSheet(seed, cafes, onDone, { back, near = null } = {}) {
         <div class="field">
           <label for="c-date">Date</label>
           <input id="c-date" type="date" data-date value="${esc(localDay())}">
+          <div class="hint" data-datehint>Add photos and the date fills in from when they were taken.</div>
         </div>
         <div class="field">
           <label>Rating</label>
@@ -724,7 +725,7 @@ export function addCafeSheet(seed, cafes, onDone, { back, near = null } = {}) {
     const notesEl = node.querySelector('[data-notes]');
     const visitDraft = { id: 'new', photos: [] };
     const addedPhotos = [];
-    photoPicker(node, visitDraft, addedPhotos);
+    bindPhotoDate(node, photoPicker, visitDraft, addedPhotos, [], true);
     wantEl.addEventListener('change', () => {
       visitFields.hidden = wantEl.checked;
       node.querySelector('[data-noteslabel]').textContent = wantEl.checked ? 'Notes' : 'Note';

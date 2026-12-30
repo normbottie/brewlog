@@ -6,7 +6,7 @@ import {
   blankVisit, saveVisit, removeVisit, visitPhotoURL, VISIT_PHOTOS_MAX,
 } from '../store.js';
 import { h, esc, icon, stars, bindStars, toast, confirmSheet, sheet } from '../ui.js';
-import { brewVariants } from '../imaging.js';
+import { brewVariants, photoTakenOn } from '../imaging.js';
 
 export function visitSheet(cafe, existing, onDone) {
   const isNew = !existing;
@@ -23,6 +23,7 @@ export function visitSheet(cafe, existing, onDone) {
       <div class="field">
         <label for="v-date">Date</label>
         <input id="v-date" type="date" data-date value="${esc(visit.visited_on || '')}">
+        <div class="hint" data-datehint></div>
       </div>
       <div class="field">
         <label>Rating</label>
@@ -49,7 +50,7 @@ export function visitSheet(cafe, existing, onDone) {
       starBox.innerHTML = stars(rating, { size: 'lg', interactive: true });
     });
 
-    photoPicker(node, visit, added, urls);
+    bindPhotoDate(node, photoPicker, visit, added, urls, isNew);
 
     node.querySelector('[data-del]')?.addEventListener('click', async () => {
       if (!await confirmSheet('Delete this visit?', 'Its photos and note will be removed.')) return;
@@ -84,8 +85,40 @@ export function visitSheet(cafe, existing, onDone) {
   });
 }
 
+/**
+ * Fill the visit's date from its photos: the day most of the new ones were
+ * taken (the earliest on a tie). It only changes the date on its own while
+ * nobody has touched the field; otherwise it offers the photo's day.
+ */
+export function bindPhotoDate(node, picker, visit, added, urls, auto = true) {
+  const dateEl = node.querySelector('[data-date]');
+  const hintEl = node.querySelector('[data-datehint]');
+  let touched = !auto;
+  dateEl.addEventListener('input', () => { touched = true; if (hintEl) hintEl.innerHTML = ''; });
+  const pretty = (d) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+  picker(node, visit, added, urls, {
+    onTaken(days) {
+      if (!days.length || !hintEl) return;
+      const n = new Map();
+      days.forEach(d => n.set(d, (n.get(d) || 0) + 1));
+      const day = [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0];
+      if (day === dateEl.value) { hintEl.textContent = 'Matches the day your photos were taken.'; return; }
+      if (!touched) {
+        dateEl.value = day;
+        hintEl.textContent = `Set from your photos: ${pretty(day)}.`;
+      } else {
+        hintEl.innerHTML = `Your photos are from ${esc(pretty(day))}. <button type="button" class="linky" data-usephoto>Use that date</button>`;
+        hintEl.querySelector('[data-usephoto]').onclick = () => {
+          dateEl.value = day;
+          hintEl.textContent = `Set from your photos: ${pretty(day)}.`;
+        };
+      }
+    },
+  });
+}
+
 /** The photo tiles of a visit: kept ones from `visit.photos`, new ones pushed to `added`. */
-export function photoPicker(node, visit, added, urls = []) {
+export function photoPicker(node, visit, added, urls = [], { onTaken } = {}) {
   const grid = node.querySelector('[data-photos]');
   const fileEl = node.querySelector('[data-file]');
   const imgStatus = node.querySelector('[data-imgstatus]');
@@ -128,16 +161,17 @@ export function photoPicker(node, visit, added, urls = []) {
     imgStatus.innerHTML = '<span class="busy"><span class="spinner"></span>Preparing…</span>';
     for (const file of files.slice(0, room)) {
       try {
-        const v = await brewVariants(file);
+        const [v, taken] = await Promise.all([brewVariants(file), photoTakenOn(file)]);
         const url = URL.createObjectURL(v.thumb);
         urls.push(url);
-        added.push({ ...v, url });
+        added.push({ ...v, url, taken });
       } catch (err) {
         toast(err.message || 'Could not read a photo');
       }
     }
     imgStatus.textContent = '';
     paint();
+    onTaken?.(added.map(p => p.taken).filter(Boolean));
   };
 }
 
