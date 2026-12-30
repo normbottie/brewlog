@@ -49,59 +49,7 @@ export function visitSheet(cafe, existing, onDone) {
       starBox.innerHTML = stars(rating, { size: 'lg', interactive: true });
     });
 
-    const grid = node.querySelector('[data-photos]');
-    const fileEl = node.querySelector('[data-file]');
-    const imgStatus = node.querySelector('[data-imgstatus]');
-    const count = () => visit.photos.length + added.length;
-
-    function paint() {
-      const tiles = [
-        ...visit.photos.map((p, i) => `<div class="vp" data-kept="${i}">
-            <img data-pid="${esc(p.id)}" alt="">
-            <button type="button" class="vp-x" data-unkeep="${i}" aria-label="Remove photo">&times;</button></div>`),
-        ...added.map((p, i) => `<div class="vp"><img src="${p.url}" alt="">
-            <button type="button" class="vp-x" data-unadd="${i}" aria-label="Remove photo">&times;</button></div>`),
-      ];
-      if (count() < VISIT_PHOTOS_MAX) {
-        tiles.push(`<button type="button" class="vp vp-add" data-pick aria-label="Add photos">${icon('camera')}<span>Add</span></button>`);
-      }
-      grid.innerHTML = tiles.join('');
-      visit.photos.forEach(async (p) => {
-        const url = await visitPhotoURL(visit, p, 'thumb');
-        const img = grid.querySelector(`img[data-pid="${p.id}"]`);
-        if (url && img) img.src = url;
-      });
-    }
-    paint();
-
-    grid.addEventListener('click', (e) => {
-      if (e.target.closest('[data-pick]')) { fileEl.click(); return; }
-      const k = e.target.closest('[data-unkeep]');
-      if (k) { visit.photos.splice(Number(k.dataset.unkeep), 1); paint(); return; }
-      const a = e.target.closest('[data-unadd]');
-      if (a) { const [gone] = added.splice(Number(a.dataset.unadd), 1); URL.revokeObjectURL(gone.url); paint(); }
-    });
-
-    fileEl.onchange = async () => {
-      const files = [...(fileEl.files || [])];
-      fileEl.value = '';
-      if (!files.length) return;
-      const room = VISIT_PHOTOS_MAX - count();
-      if (files.length > room) toast(`Up to ${VISIT_PHOTOS_MAX} photos a visit`);
-      imgStatus.innerHTML = '<span class="busy"><span class="spinner"></span>Preparing…</span>';
-      for (const file of files.slice(0, room)) {
-        try {
-          const v = await brewVariants(file);
-          const url = URL.createObjectURL(v.thumb);
-          urls.push(url);
-          added.push({ ...v, url });
-        } catch (err) {
-          toast(err.message || 'Could not read a photo');
-        }
-      }
-      imgStatus.textContent = '';
-      paint();
-    };
+    photoPicker(node, visit, added, urls);
 
     node.querySelector('[data-del]')?.addEventListener('click', async () => {
       if (!await confirmSheet('Delete this visit?', 'Its photos and note will be removed.')) return;
@@ -134,6 +82,63 @@ export function visitSheet(cafe, existing, onDone) {
 
     return node;
   });
+}
+
+/** The photo tiles of a visit: kept ones from `visit.photos`, new ones pushed to `added`. */
+export function photoPicker(node, visit, added, urls = []) {
+  const grid = node.querySelector('[data-photos]');
+  const fileEl = node.querySelector('[data-file]');
+  const imgStatus = node.querySelector('[data-imgstatus]');
+  const count = () => visit.photos.length + added.length;
+
+  function paint() {
+    const tiles = [
+      ...visit.photos.map((p, i) => `<div class="vp" data-kept="${i}">
+          <img data-pid="${esc(p.id)}" alt="">
+          <button type="button" class="vp-x" data-unkeep="${i}" aria-label="Remove photo">&times;</button></div>`),
+      ...added.map((p, i) => `<div class="vp"><img src="${p.url}" alt="">
+          <button type="button" class="vp-x" data-unadd="${i}" aria-label="Remove photo">&times;</button></div>`),
+    ];
+    if (count() < VISIT_PHOTOS_MAX) {
+      tiles.push(`<button type="button" class="vp vp-add" data-pick aria-label="Add photos">${icon('camera')}<span>Add</span></button>`);
+    }
+    grid.innerHTML = tiles.join('');
+    visit.photos.forEach(async (p) => {
+      const url = await visitPhotoURL(visit, p, 'thumb');
+      const img = grid.querySelector(`img[data-pid="${p.id}"]`);
+      if (url && img) img.src = url;
+    });
+  }
+  paint();
+
+  grid.addEventListener('click', (e) => {
+    if (e.target.closest('[data-pick]')) { fileEl.click(); return; }
+    const k = e.target.closest('[data-unkeep]');
+    if (k) { visit.photos.splice(Number(k.dataset.unkeep), 1); paint(); return; }
+    const a = e.target.closest('[data-unadd]');
+    if (a) { const [gone] = added.splice(Number(a.dataset.unadd), 1); URL.revokeObjectURL(gone.url); paint(); }
+  });
+
+  fileEl.onchange = async () => {
+    const files = [...(fileEl.files || [])];
+    fileEl.value = '';
+    if (!files.length) return;
+    const room = VISIT_PHOTOS_MAX - count();
+    if (files.length > room) toast(`Up to ${VISIT_PHOTOS_MAX} photos a visit`);
+    imgStatus.innerHTML = '<span class="busy"><span class="spinner"></span>Preparing…</span>';
+    for (const file of files.slice(0, room)) {
+      try {
+        const v = await brewVariants(file);
+        const url = URL.createObjectURL(v.thumb);
+        urls.push(url);
+        added.push({ ...v, url });
+      } catch (err) {
+        toast(err.message || 'Could not read a photo');
+      }
+    }
+    imgStatus.textContent = '';
+    paint();
+  };
 }
 
 /** A photo filling a sheet. */

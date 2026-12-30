@@ -4,6 +4,8 @@ import { listCafes, saveCafe, blankCafe, membersById, sharingMembers, isForeign,
 import { h, esc, icon, stars, empty, sheet, toast, bindStars, ownerBadge, memberColor } from '../ui.js';
 import { nearbyCafes, searchPlacesByName, locate, formatDistance, distanceMeters, addressAt, googleDetails } from '../places.js';
 import { clusterLayer } from '../cluster.js';
+import { photoPicker } from './visit-sheet.js';
+import { localDay } from '../store.js';
 import { matches } from '../search.js';
 import {
   loadGoogleMaps, mapUnavailable, createMap, htmlMarker, markerPos, removeMarker,
@@ -682,13 +684,26 @@ export function addCafeSheet(seed, cafes, onDone, { back, near = null } = {}) {
         <span class="switch"></span>
       </label>
 
-      <div class="field" data-ratefield>
-        <label>Rating</label>
-        <div data-stars>${stars(0, { size: 'lg', interactive: true })}</div>
+      <div data-visitfields>
+        <h2 class="section" style="margin-top:14px">Your visit</h2>
+        <div class="field">
+          <label for="c-date">Date</label>
+          <input id="c-date" type="date" data-date value="${esc(localDay())}">
+        </div>
+        <div class="field">
+          <label>Rating</label>
+          <div data-stars>${stars(0, { size: 'lg', interactive: true })}</div>
+        </div>
+        <div class="field">
+          <label>Photos</label>
+          <div class="visit-photos edit" data-photos></div>
+          <input type="file" accept="image/*" multiple hidden data-file>
+          <div class="hint" data-imgstatus></div>
+        </div>
       </div>
       <div class="field">
-        <label for="c-notes">Notes</label>
-        <textarea id="c-notes" data-notes placeholder="What to order, seating, wifi, who roasts their beans…"></textarea>
+        <label for="c-notes" data-noteslabel>Note</label>
+        <textarea id="c-notes" data-notes placeholder="What you had, who you went with…"></textarea>
       </div>
       <button class="btn-primary btn-block" data-save>Save cafe</button>
     </div>`);
@@ -701,14 +716,19 @@ export function addCafeSheet(seed, cafes, onDone, { back, near = null } = {}) {
 
     /* Rating something you have not been to makes no sense, so the toggle
        hides the stars rather than leaving them there to be misread. */
+    /* The first visit is logged right here, like "Log a visit": date, stars,
+       photos and a note. Want to go has no visit, so those go away and the
+       note becomes the café's own (why you want to go). */
     const wantEl = node.querySelector('[data-want]');
-    const rateField = node.querySelector('[data-ratefield]');
+    const visitFields = node.querySelector('[data-visitfields]');
+    const notesEl = node.querySelector('[data-notes]');
+    const visitDraft = { id: 'new', photos: [] };
+    const addedPhotos = [];
+    photoPicker(node, visitDraft, addedPhotos);
     wantEl.addEventListener('change', () => {
-      rateField.hidden = wantEl.checked;
-      if (wantEl.checked) {
-        rating = 0;
-        starBox.innerHTML = stars(0, { size: 'lg', interactive: true });
-      }
+      visitFields.hidden = wantEl.checked;
+      node.querySelector('[data-noteslabel]').textContent = wantEl.checked ? 'Notes' : 'Note';
+      notesEl.placeholder = wantEl.checked ? 'Why you want to go, what to order…' : 'What you had, who you went with…';
     });
 
     const geoHint = node.querySelector('[data-geo]');
@@ -760,18 +780,22 @@ export function addCafeSheet(seed, cafes, onDone, { back, near = null } = {}) {
     node.querySelector('[data-save]').onclick = async () => {
       cafe.name = node.querySelector('[data-n]').value.trim();
       cafe.address = node.querySelector('[data-a]').value.trim();
-      cafe.notes = node.querySelector('[data-notes]').value;
+      const note = notesEl.value;
+      const visitedOn = node.querySelector('[data-date]').value || localDay();
+      cafe.notes = wantEl.checked ? note : (cafe.notes || '');
       cafe.rating = wantEl.checked ? 0 : rating;
       if (cafe.place_id) {
         cafe.geo_at = new Date().toISOString();          // when Google's coordinates were fetched
         cafe.google_address = cafe.address === googleAddress ? googleAddress : '';
       }
       // no visit date is what marks it as somewhere you still mean to go
-      cafe.visited_on = wantEl.checked ? '' : (cafe.visited_on || new Date().toISOString().slice(0, 10));
+      cafe.visited_on = wantEl.checked ? '' : visitedOn;
       if (!cafe.name) { toast('Give the café a name'); return; }
       await saveCafe(cafe);
       // rating it here is its first visit
-      if (!wantEl.checked) await saveVisit({ ...blankVisit(cafe.id), visited_on: cafe.visited_on, rating: cafe.rating });
+      if (!wantEl.checked) {
+        await saveVisit({ ...blankVisit(cafe.id), visited_on: visitedOn, rating: cafe.rating, notes: note }, addedPhotos);
+      }
       cafes.unshift(cafe);
       close();
       toast(wantEl.checked ? 'Added to Want to go' : 'Café saved');
