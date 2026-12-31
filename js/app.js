@@ -36,6 +36,28 @@ function renderTabs(active) {
     </button>`).join('');
 }
 
+/* Some foldable screens put the clock, battery and camera in a column down
+   one side. When iPhone reports a column that wide, the tab bar moves into
+   it, standing upright under the clock. Everywhere else it stays at the bottom. */
+(function sideBar() {
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;' +
+    'padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)';
+  document.body.appendChild(probe);
+  const check = () => {
+    const cs = getComputedStyle(probe);
+    const l = parseFloat(cs.paddingLeft) || 0, r = parseFloat(cs.paddingRight) || 0;
+    const side = Math.max(l, r) >= 80 ? (r >= l ? 'right' : 'left') : '';
+    document.body.classList.toggle('side-bar', !!side);
+    document.body.classList.toggle('side-bar-left', side === 'left');
+  };
+  check();
+  addEventListener('resize', () => setTimeout(check, 60));
+  addEventListener('orientationchange', () => setTimeout(check, 200));
+  document.addEventListener('visibilitychange', () => setTimeout(check, 100));
+  window.__checkSideBar = check;
+})();
+
 tabbar.addEventListener('click', e => {
   const b = e.target.closest('[data-route]');
   if (b) location.hash = b.dataset.route;
@@ -337,6 +359,7 @@ if ('serviceWorker' in navigator) {
   const offBottom = () => {
     const tb = document.getElementById('tabbar');
     if (!tb || tb.hidden || getComputedStyle(tb).visibility === 'hidden') return false;
+    if (document.body.classList.contains('side-bar')) return false;   // standing in the side column
     const vh = window.visualViewport ? window.visualViewport.height + window.visualViewport.offsetTop : window.innerHeight;
     // where its own `bottom` puts it (on the bottom edge on phones, floating above it on wider screens)
     const want = vh - (parseFloat(getComputedStyle(tb).bottom) || 0);

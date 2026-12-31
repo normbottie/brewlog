@@ -1808,3 +1808,22 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 .push-ask-posts { margin-top: 10px; font-size: 14px; }
 /* the hidden attribute always wins over a display set by a class (.btn-primary etc.) */
 [hidden] { display: none !important; }
+
+/* Tab bar standing upright in the camera column (see sideBar in app.js).
+   Beats the docked bottom bar of the installed app. */
+body.side-bar #tabbar {
+  left: auto; right: calc((var(--safe-right) - 72px) / 2);
+  top: 50%; bottom: auto;
+  transform: translateY(-38%);
+  width: 72px; max-width: none;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px;
+  border-radius: 26px;
+  border: 1px solid var(--glass-brd-hi);
+}
+body.side-bar-left #tabbar { right: auto; left: calc((var(--safe-left) - 72px) / 2); }
+body.side-bar #tabbar button { flex: 0 0 auto; padding: 11px 2px 9px; font-size: 10px; letter-spacing: .02em; }
+/* nothing at the bottom to leave room for any more */
+body.side-bar #app { padding-bottom: calc(var(--safe-bottom) + 28px); }
+body.side-bar .toast, body.side-bar #update-pill { bottom: calc(var(--safe-bottom) + 24px); }
