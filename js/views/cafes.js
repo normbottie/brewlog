@@ -795,7 +795,14 @@ export function addCafeSheet(seed, cafes, onDone, { back, near = null } = {}) {
       const withLoc = photos.find(p => p.loc);
       if (withLoc) { suggestNear(withLoc.loc, 'where your photo was taken'); return; }
       if (!photos.length || suggestEl.querySelector('[data-here]')) return;
-      suggestEl.innerHTML = `<div class="hint suggest-status">This photo has no location saved in it.
+      /* Say what did come with the photo: its date without a location means
+         only the location was taken out (shared without it, or Location off
+         under Options in the iPhone photo picker); neither means the whole
+         photo was re-saved somewhere along the way. */
+      const dated = photos.some(p => p.taken);
+      suggestEl.innerHTML = `<div class="hint suggest-status">${dated
+        ? 'This photo has its date but no location. On iPhone that happens when it was shared with location left out, or Location is off under Options at the top of the photo picker.'
+        : 'This photo came without a location or date in it, so it was likely re-saved before it got here (a screenshot, a download, or an app that strips photo details).'}
         <button type="button" class="linky" data-here>Use where I am now</button></div>`;
       suggestEl.querySelector('[data-here]').onclick = async () => {
         try { suggestNear(await locate(), 'you'); }
