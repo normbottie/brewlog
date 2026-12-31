@@ -1769,7 +1769,8 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 #boot-stuck button[data-a="again"] { background: linear-gradient(163deg, #E4C79A, #A98A62); color: #1B1410; border: 0; }
 
 /* A post's photos as a deck you swipe through */
-.fc-deck { position: relative; width: 78%; aspect-ratio: 3 / 4; margin: 14px 0 6px; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+/* centred, nudged left by half the fan so the whole stack sits in the middle */
+.fc-deck { position: relative; width: 78%; aspect-ratio: 3 / 4; margin: 14px auto 26px; left: -13px; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
 .deck-card { position: absolute; inset: 0; border-radius: 16px; overflow: hidden; background: #2a221c;
   box-shadow: 0 3px 14px rgba(0,0,0,.45); transform-origin: 30% 100%; }
 .deck-hit { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: none; }
@@ -1778,7 +1779,7 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 .deck-count { position: absolute; z-index: 50; left: 10px; bottom: 10px; pointer-events: none;
   font-size: 12px; font-weight: 650; color: #fff; background: rgba(12,9,7,.62); padding: 3px 9px; border-radius: 999px; }
 
-.fc-deck.mini { width: 112px; margin: 0; }
+.fc-deck.mini { width: 112px; margin: 0; left: 0; }
 .fc-deck.mini .deck-card { border-radius: 12px; box-shadow: 0 2px 9px rgba(0,0,0,.4); }
 .fc-deck.mini .deck-count { left: 6px; bottom: 6px; font-size: 11px; padding: 2px 7px; }
 .deck-hit { -webkit-user-drag: none; -webkit-touch-callout: none; }
