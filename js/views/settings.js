@@ -512,7 +512,9 @@ export async function render(root) {
     pushNote.textContent = state === 'on' ? 'On' : 'Off';
     if (state === 'unsupported') {
       pushMsg.textContent = standalone() ? 'This device can’t get notifications from Brewlog.'
-        : 'To get notifications on an iPhone, open Brewlog from your Home Screen (Share → Add to Home Screen) and turn them on there.';
+        : /CriOS|FxiOS|EdgiOS/.test(navigator.userAgent)
+          ? 'iPhone only sends notifications to Brewlog from your Home Screen. Open this page in Safari, tap Share → Add to Home Screen, then open Brewlog from the new icon and turn them on there. Safari is only needed for that step: you can keep using Chrome.'
+          : 'To get notifications on an iPhone, add Brewlog to your Home Screen (Share → Add to Home Screen), open it from the new icon, and turn them on there.';
     } else if (state === 'denied') {
       pushMsg.textContent = 'Notifications are blocked for Brewlog. Allow them in this device’s settings, then come back.';
     } else if (state === 'on') {

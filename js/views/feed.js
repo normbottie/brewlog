@@ -251,9 +251,37 @@ function bindDeck(deck) {
 /* Notifications are off until you turn them on in the Home Screen app, and
    that lives deep in Settings: offer it once, here, where hearts happen. */
 const LS_PUSH_ASK = 'brewlog.pushAsk.dismissed';
+/* iPhone and iPad send web notifications only to a site added to the Home
+   Screen, so in Chrome or a Safari tab the card explains that instead. */
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const iosChrome = () => /CriOS|FxiOS|EdgiOS/.test(navigator.userAgent);
+
 async function offerPush(slot) {
-  if (!slot || !standalone()) return;
+  if (!slot) return;
   try { if (localStorage.getItem(LS_PUSH_ASK)) return; } catch { return; }
+  const done = () => { try { localStorage.setItem(LS_PUSH_ASK, '1'); } catch {} slot.innerHTML = ''; };
+
+  if (isIOS() && !standalone()) {
+    const other = iosChrome();
+    const steps = other
+      ? ['Copy the link and open it in <b>Safari</b>', 'Tap Share → <b>Add to Home Screen</b>', 'Open the new icon, sign in, turn them on']
+      : ['Tap Share → <b>Add to Home Screen</b>', 'Open the new icon, sign in, turn them on'];
+    slot.innerHTML = `<div class="glass push-ask">
+      <div class="push-ask-t">${icon('heart')}<span><b>Get notifications</b><br>iPhone only sends them to Brewlog from your Home Screen.</span></div>
+      <ol class="push-ask-steps">${steps.map(x => `<li>${x}</li>`).join('')}</ol>
+      <div class="push-ask-note">${other ? 'Safari is only for setting it up. Keep using Chrome for everything else.' : 'You can still use Brewlog here in Safari too.'}</div>
+      <div class="push-ask-b">${other ? '<button type="button" class="btn-primary btn-sm" data-copy>Copy link</button>' : ''}
+        <button type="button" class="btn-sm" data-later>Not now</button></div></div>`;
+    slot.querySelector('[data-later]').onclick = () => { done(); toast('The steps are in Settings → Notifications too'); };
+    const copy = slot.querySelector('[data-copy]');
+    if (copy) copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(location.origin + location.pathname); toast('Copied: paste it into Safari'); }
+      catch { toast(location.origin); }
+    };
+    return;
+  }
+
   if (await pushState().catch(() => 'unsupported') !== 'off') return;
   slot.innerHTML = `<div class="glass push-ask">
     <div class="push-ask-t">${icon('heart')}<span>Get a notification when someone hearts or comments on your posts.</span></div>
@@ -261,13 +289,12 @@ async function offerPush(slot) {
       <input type="checkbox" data-posts><span class="switch"></span></label>
     <div class="push-ask-b"><button type="button" class="btn-primary btn-sm" data-on>Turn on</button>
       <button type="button" class="btn-sm" data-later>Not now</button></div></div>`;
-  const done = () => { try { localStorage.setItem(LS_PUSH_ASK, '1'); } catch {} slot.innerHTML = ''; };
   slot.querySelector('[data-later]').onclick = () => { done(); toast('You can turn them on in Settings later'); };
   slot.querySelector('[data-on]').onclick = async () => {
     try {
       const st = await enablePush({ posts: slot.querySelector('[data-posts]').checked });
       done();
-      toast(st === 'on' ? 'Notifications on' : st === 'denied' ? 'Notifications are blocked in iPhone Settings' : 'Notifications not turned on');
+      toast(st === 'on' ? 'Notifications on' : st === 'denied' ? 'Notifications are blocked in this device’s settings' : 'Notifications not turned on');
     } catch (err) { toast(`Couldn’t turn them on: ${err.message}`); }
   };
 }

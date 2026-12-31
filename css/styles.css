@@ -1827,3 +1827,8 @@ body.side-bar #tabbar button { flex: 0 0 auto; padding: 11px 2px 9px; font-size:
 /* nothing at the bottom to leave room for any more */
 body.side-bar #app { padding-bottom: calc(var(--safe-bottom) + 28px); }
 body.side-bar .toast, body.side-bar #update-pill { bottom: calc(var(--safe-bottom) + 24px); }
+.push-ask-t b { font-weight: 700; color: var(--text); }
+.push-ask-steps { margin: 9px 0 0; padding-left: 48px; font-size: 14px; line-height: 1.45; color: var(--text-muted); }
+.push-ask-steps li + li { margin-top: 3px; }
+.push-ask-steps b { color: var(--text); font-weight: 600; }
+.push-ask-note { margin: 8px 0 0 28px; font-size: 12.5px; color: var(--text-faint); }
