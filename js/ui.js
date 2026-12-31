@@ -74,7 +74,8 @@ export function thumbIcon(dirn, size = 11, color = '#E4C79A') {
       stroke="${color}" stroke-width="1.8" stroke-linejoin="round">
       <circle cx="12" cy="12" r="9"/><path d="M3 12a9 9 0 0 0 18 0Z" fill="${color}"/></svg>`;
   }
-  const rot = dirn === 'down' ? ' transform="rotate(180 12 12)"' : '';
+  // down: the up thumb flipped top to bottom, so the wrist stays on the left
+  const rot = dirn === 'down' ? ' transform="matrix(1 0 0 -1 0 24)"' : '';
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none"
     stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
     <g${rot}>
