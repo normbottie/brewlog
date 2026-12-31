@@ -356,6 +356,22 @@ if ('serviceWorker' in navigator) {
   document.addEventListener('touchend', () => soon(350), { passive: true });
   window.visualViewport?.addEventListener('scroll', () => soon());
   window.addEventListener('hashchange', () => soon(600));
+
+  /* Folding or unfolding the phone changes the screen size under a running
+     app, and iOS can leave the bar placed for the old screen. Re-settle it
+     a few times as the new size takes hold. */
+  let lastSize = `${innerWidth}x${innerHeight}`;
+  const resized = () => {
+    const now = `${innerWidth}x${innerHeight}`;
+    if (now === lastSize) return;
+    lastSize = now;
+    [80, 400, 1200].forEach(ms => setTimeout(() => { settle(); repair(); }, ms));
+  };
+  window.addEventListener('resize', resized);
+  window.visualViewport?.addEventListener('resize', resized);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') [120, 700].forEach(ms => setTimeout(() => { settle(); repair(); }, ms));
+  });
 })();
 
 /* ---- pull to refresh ----------------------------------------------
