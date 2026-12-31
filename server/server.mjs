@@ -96,7 +96,7 @@ db.exec(`
 if (!db.prepare(`select 1 from pragma_table_info('push_subs') where name = 'posts'`).get()) {
   db.exec(`alter table push_subs add column posts integer not null default 0`);
 }
-/* Brews are the chatty kind: a separate opt-in on top of posts. */
+/* Was a separate opt-in for brews; no longer read (brews count as posts). */
 if (!db.prepare(`select 1 from pragma_table_info('push_subs') where name = 'brews'`).get()) {
   db.exec(`alter table push_subs add column brews integer not null default 0`);
 }
@@ -565,7 +565,7 @@ export function postNews(table, id, now = Date.now()) {
 export async function notifyPost(table, id, { fetchImpl, now = Date.now() } = {}) {
   const news = postNews(table, id, now);
   if (!news) return 0;
-  const only = table === 'brews' ? 'posts = 1 and brews = 1' : 'posts = 1';
+  const only = 'posts = 1';   // brews too: every kind of post is treated the same
   const shared = sharers();
   const people = db.prepare(`select distinct user_id from push_subs where ${only} and user_id != ?`).all(news.owner);
   let sent = 0;

@@ -133,17 +133,9 @@ export async function render(root) {
         <label class="share-row" data-push-posts-row hidden style="margin-top:14px">
           <div style="flex:1;min-width:0">
             <div style="font-weight:600;font-size:15px">New posts</div>
-            <div class="hint" style="margin:2px 0 0">Also tell me when someone goes to a café, wants to go to one, or opens a new bag. At most one per person every 3 hours.</div>
+            <div class="hint" style="margin:2px 0 0">Also tell me when someone posts a visit, a brew or a new bag. At most one per person every 3 hours.</div>
           </div>
           <input type="checkbox" data-push-posts>
-          <span class="switch"></span>
-        </label>
-        <label class="share-row" data-push-brews-row hidden style="margin-top:10px">
-          <div style="flex:1;min-width:0">
-            <div style="font-weight:600;font-size:15px">Brews too</div>
-            <div class="hint" style="margin:2px 0 0">Include brews and shots. Several of the same bag count as one.</div>
-          </div>
-          <input type="checkbox" data-push-brews>
           <span class="switch"></span>
         </label>
       </div>
@@ -486,23 +478,14 @@ export async function render(root) {
   const [pOn, pTest, pOff] = ['on', 'test', 'off'].map(k => view.querySelector(`[data-push-${k}]`));
   const postsRow = view.querySelector('[data-push-posts-row]');
   const postsBox = view.querySelector('[data-push-posts]');
-  const brewsRow = view.querySelector('[data-push-brews-row]');
-  const brewsBox = view.querySelector('[data-push-brews]');
-  const showPrefs = (p) => {
-    postsBox.checked = !!p?.posts; brewsBox.checked = !!p?.brews;
-    brewsRow.hidden = postsRow.hidden || !postsBox.checked;
-  };
-  for (const [box, key, onMsg, offMsg] of [
-    [postsBox, 'posts', 'You’ll hear about new posts', 'No more new-post notifications'],
-    [brewsBox, 'brews', 'Brews included', 'Brews left out']]) {
-    box.addEventListener('change', async () => {
-      const want = box.checked;
-      box.disabled = true;
-      try { showPrefs(await setPostsPref({ [key]: want })); toast(box.checked ? onMsg : offMsg); }
-      catch (err) { box.checked = !want; toast(`Couldn’t change that: ${err.message}`); }
-      box.disabled = false;
-    });
-  }
+  const showPrefs = (p) => { postsBox.checked = !!p?.posts; };
+  postsBox.addEventListener('change', async () => {
+    const want = postsBox.checked;
+    postsBox.disabled = true;
+    try { showPrefs(await setPostsPref({ posts: want })); toast(postsBox.checked ? 'You’ll hear about new posts' : 'No more new-post notifications'); }
+    catch (err) { postsBox.checked = !want; toast(`Couldn’t change that: ${err.message}`); }
+    postsBox.disabled = false;
+  });
   async function paintPush(state) {
     state = state || await pushState().catch(() => 'unsupported');
     pOn.hidden = pTest.hidden = pOff.hidden = true;

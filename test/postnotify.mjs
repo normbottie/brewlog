@@ -72,9 +72,7 @@ test('opting in per device, and the wording of each kind of post', async () => {
     { id: 'r1', bean_id: 'b1', method: 'Espresso', created_at: t(2) },
     { id: 'r2', bean_id: 'b1', method: 'Espresso', created_at: t(1) },
     { id: 'r3', bean_id: 'b1', method: 'V60', created_at: t(40) }]);
-  assert.deepEqual(await sentTo('brews', 'r1'), [], 'brews are their own opt-in');
-  await micah('POST', '/functions/v1/push/subscribe', { sub: mSub, brews: true });
-  assert.deepEqual(await sentTo('brews', 'r1'), [M]);
+  assert.deepEqual((await sentTo('brews', 'r1')).sort(), [M, Q].sort(), 'brews are posts like any other');
   assert.equal(pushLog[0].data.body, 'Norm pulled a shot of Kenya AA');
   assert.deepEqual(await sentTo('brews', 'r2'), [], 'a second shot joins the first post');
   assert.deepEqual(await sentTo('brews', 'r3'), [], 'an old brew arriving late is not news');
