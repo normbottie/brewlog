@@ -507,9 +507,13 @@ const LEGACY_NOTE = 'Tasting notes from the bag, before ratings moved to brews.'
 const ESPRESSO = /espresso|ristretto|lungo|cortado|latte|cappuccino|flat white|macchiato|americano/i;
 const postTimers = new Map();
 /* One new-post ping per poster per person every few hours: the rest wait in the feed. */
-const POST_QUIET_MS = Number(process.env.BREWLOG_POST_QUIET_MS ?? 3 * 3600 * 1000);
-const lastPostPing = new Map();   // `${to}|${from}` -> ms
-export const resetPostQuiet = () => lastPostPing.clear();
+/* Per poster, per person told: any post at most once every 6 hours, and a
+   brew at most once a day. Kept in meta so a restart doesn't reset them. */
+const POST_QUIET_MS = 6 * 3600 * 1000;
+const BREW_QUIET_MS = 24 * 3600 * 1000;
+const lastPing = (k) => Number(db.prepare('select v from meta where k = ?').get(k)?.v ?? -Infinity);
+const setPing = (k, ms) => db.prepare('insert into meta (k, v) values (?, ?) on conflict (k) do update set v = excluded.v').run(k, String(ms));
+export const resetPostQuiet = () => db.prepare(`delete from meta where k like 'ping:%'`).run();
 function queuePost(table, id) {
   const key = `${table}:${id}`;
   if (postTimers.has(key) || !(POST_DELAY_MS >= 0)) return;
@@ -586,8 +590,10 @@ export async function notifyPost(table, id, { fetchImpl, now = Date.now() } = {}
     const meLike = { id: uid, admin: !!u?.is_admin, approved: !!(u?.approved || u?.is_admin) };
     if (!canRead(meLike, news.owner, shared)) continue;
     const k = `${uid}|${news.owner}`;
-    if (now - (lastPostPing.get(k) ?? -Infinity) < POST_QUIET_MS) continue;
-    lastPostPing.set(k, now);
+    if (now - lastPing(`ping:post:${k}`) < POST_QUIET_MS) continue;
+    if (table === 'brews' && now - lastPing(`ping:brew:${k}`) < BREW_QUIET_MS) continue;
+    setPing(`ping:post:${k}`, now);
+    if (table === 'brews') setPing(`ping:brew:${k}`, now);
     sent += await pushTo([uid], { title: 'Brewlog', body: news.text, tag: `post:${news.card}`, url: postURL(news.card) },
       fetchImpl, only);
   }

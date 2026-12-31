@@ -86,11 +86,22 @@ test('opting in per device, and the wording of each kind of post', async () => {
   assert.deepEqual(await sentTo('brews', 'r1'), [], 'and never twice');
   assert.deepEqual(await sentTo('brews', 'r3'), [], 'an old brew arriving late is not news');
 
-  // one ping per poster every 3 hours
+  // any post: once every 6 hours per poster; a brew: once a day
   await norm('POST', '/rest/v1/beans', [{ id: 'b3', name: 'Colombia', roaster: 'Ray' }, { id: 'b4', name: 'Brazil', roaster: 'Ray' }]);
   assert.equal((await sentTo('beans', 'b3')).length, 2);
   assert.deepEqual(await sentTo('beans', 'b4', true), [], 'too soon after the last one');
-  assert.ok(await notifyPost('beans', 'b4', { fetchImpl, now: Date.now() + 3.1 * 3600e3 }) > 0, 'fine again 3 hours on');
+  pushLog.length = 0;
+  assert.equal(await notifyPost('beans', 'b4', { fetchImpl, now: Date.now() + 5.9 * 3600e3 }), 0, 'still within 6 hours');
+  assert.ok(await notifyPost('beans', 'b4', { fetchImpl, now: Date.now() + 6.1 * 3600e3 }) > 0, 'fine again 6 hours on');
+
+  resetPostQuiet();
+  await norm('POST', '/rest/v1/brews', [
+    { id: 'r7', bean_id: 'b3', method: 'Espresso', created_at: t(0.1), verdict: 'up', ...photo },
+    { id: 'r8', bean_id: 'b4', method: 'Espresso', created_at: t(0.1), verdict: 'up', ...photo }]);
+  assert.ok(await notifyPost('brews', 'r7', { fetchImpl }) > 0);
+  assert.equal(await notifyPost('brews', 'r8', { fetchImpl, now: Date.now() + 7 * 3600e3 }), 0, 'a second brew the same day: quiet, even after 6 hours');
+  await norm('POST', '/rest/v1/beans', [{ id: 'b5', name: 'Ethiopia', roaster: 'Ray' }]);
+  assert.ok(await notifyPost('beans', 'b5', { fetchImpl, now: Date.now() + 7 * 3600e3 }) > 0, 'other posts only wait 6 hours');
 
   await micah('POST', '/functions/v1/push/subscribe', { sub: mSub, posts: false });
   await norm('POST', '/rest/v1/beans', [{ id: 'b2', name: 'Peru', roaster: 'Ray' }]);

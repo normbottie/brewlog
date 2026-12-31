@@ -133,7 +133,7 @@ export async function render(root) {
         <label class="share-row" data-push-posts-row hidden style="margin-top:14px">
           <div style="flex:1;min-width:0">
             <div style="font-weight:600;font-size:15px">New posts</div>
-            <div class="hint" style="margin:2px 0 0">Also tell me when someone posts a visit, a brew or a new bag. At most one per person every 3 hours.</div>
+            <div class="hint" style="margin:2px 0 0">Also tell me when someone posts a visit, a brew or a new bag. At most one per person every 6 hours, and one brew a day.</div>
           </div>
           <input type="checkbox" data-push-posts>
           <span class="switch"></span>
