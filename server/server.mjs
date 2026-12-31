@@ -96,6 +96,10 @@ db.exec(`
 if (!db.prepare(`select 1 from pragma_table_info('push_subs') where name = 'posts'`).get()) {
   db.exec(`alter table push_subs add column posts integer not null default 0`);
 }
+/* Brews are the chatty kind: a separate opt-in on top of posts. */
+if (!db.prepare(`select 1 from pragma_table_info('push_subs') where name = 'brews'`).get()) {
+  db.exec(`alter table push_subs add column brews integer not null default 0`);
+}
 
 /* Signing secret for short-lived image links; kept so links survive restarts. */
 let SIGN_KEY = db.prepare(`select v from meta where k = 'sign_key'`).get()?.v;
@@ -468,6 +472,10 @@ const STACK_GAP_MS = 3 * 3600 * 1000;        // as js/feed.js: brews this close 
 const LEGACY_NOTE = 'Tasting notes from the bag, before ratings moved to brews.';
 const ESPRESSO = /espresso|ristretto|lungo|cortado|latte|cappuccino|flat white|macchiato|americano/i;
 const postTimers = new Map();
+/* One new-post ping per poster per person every few hours: the rest wait in the feed. */
+const POST_QUIET_MS = Number(process.env.BREWLOG_POST_QUIET_MS ?? 3 * 3600 * 1000);
+const lastPostPing = new Map();   // `${to}|${from}` -> ms
+export const resetPostQuiet = () => lastPostPing.clear();
 function queuePost(table, id) {
   const key = `${table}:${id}`;
   if (postTimers.has(key) || !(POST_DELAY_MS >= 0)) return;
@@ -521,18 +529,22 @@ export function postNews(table, id, now = Date.now()) {
   return null;
 }
 
-export async function notifyPost(table, id, { fetchImpl, now } = {}) {
+export async function notifyPost(table, id, { fetchImpl, now = Date.now() } = {}) {
   const news = postNews(table, id, now);
   if (!news) return 0;
+  const only = table === 'brews' ? 'posts = 1 and brews = 1' : 'posts = 1';
   const shared = sharers();
-  const people = db.prepare('select distinct user_id from push_subs where posts = 1 and user_id != ?').all(news.owner);
+  const people = db.prepare(`select distinct user_id from push_subs where ${only} and user_id != ?`).all(news.owner);
   let sent = 0;
   for (const { user_id: uid } of people) {
     const u = db.prepare('select approved, is_admin from profiles where user_id = ?').get(uid);
     const meLike = { id: uid, admin: !!u?.is_admin, approved: !!(u?.approved || u?.is_admin) };
     if (!canRead(meLike, news.owner, shared)) continue;
+    const k = `${uid}|${news.owner}`;
+    if (now - (lastPostPing.get(k) ?? -Infinity) < POST_QUIET_MS) continue;
+    lastPostPing.set(k, now);
     sent += await pushTo([uid], { title: 'Brewlog', body: news.text, tag: `post:${news.card}`, url: postURL(news.card) },
-      fetchImpl, 'posts = 1');
+      fetchImpl, only);
   }
   return sent;
 }
@@ -559,11 +571,11 @@ async function handlePush(req, res, me, what) {
       on conflict (endpoint) do update set user_id = excluded.user_id, sub = excluded.sub, ua = excluded.ua`)
       .run(sub.endpoint, me.id, JSON.stringify({ endpoint: sub.endpoint, keys: sub.keys }),
         String(req.headers['user-agent'] || '').slice(0, 200), stamp());
-    if (typeof body.posts === 'boolean') {
-      db.prepare('update push_subs set posts = ? where endpoint = ?').run(body.posts ? 1 : 0, sub.endpoint);
+    for (const k of ['posts', 'brews']) {
+      if (typeof body[k] === 'boolean') db.prepare(`update push_subs set ${k} = ? where endpoint = ?`).run(body[k] ? 1 : 0, sub.endpoint);
     }
-    const r = db.prepare('select posts from push_subs where endpoint = ?').get(sub.endpoint);
-    return send(res, 200, { ok: true, posts: !!r?.posts });
+    const r = db.prepare('select posts, brews from push_subs where endpoint = ?').get(sub.endpoint);
+    return send(res, 200, { ok: true, posts: !!r?.posts, brews: !!r?.brews });
   }
   if (what === 'unsubscribe') {
     db.prepare('delete from push_subs where endpoint = ? and user_id = ?').run(String(body?.endpoint || ''), me.id);

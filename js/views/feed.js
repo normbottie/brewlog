@@ -257,7 +257,7 @@ async function offerPush(slot) {
   if (await pushState().catch(() => 'unsupported') !== 'off') return;
   slot.innerHTML = `<div class="glass push-ask">
     <div class="push-ask-t">${icon('heart')}<span>Get a notification when someone hearts or comments on your posts.</span></div>
-    <label class="share-row push-ask-posts"><span style="flex:1">Also when someone posts</span>
+    <label class="share-row push-ask-posts"><span style="flex:1">Also when someone posts (not brews)</span>
       <input type="checkbox" data-posts><span class="switch"></span></label>
     <div class="push-ask-b"><button type="button" class="btn-primary btn-sm" data-on>Turn on</button>
       <button type="button" class="btn-sm" data-later>Not now</button></div></div>`;

@@ -10,7 +10,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bl-posts-'));
 process.env.DATA_DIR = dir;
 process.env.BREWLOG_DEV_IDENTITY = '1';
 process.env.BREWLOG_POST_NOTIFY_MS = '-1';   // no timers: the test calls notifyPost itself
-const { db, server, notifyPost, pushLog } = await import('../server/server.mjs');
+const { db, server, notifyPost, pushLog, resetPostQuiet } = await import('../server/server.mjs');
 
 let base;
 const as = (email) => async (method, p, body) => {
@@ -26,7 +26,7 @@ const subFor = (tag) => {
   return { endpoint: `https://push.example.com/${tag}`, keys: { p256dh: ua.getPublicKey().toString('base64url'), auth: crypto.randomBytes(16).toString('base64url') } };
 };
 const fetchImpl = async () => ({ status: 201 });
-const sentTo = async (table, id) => { pushLog.length = 0; await notifyPost(table, id, { fetchImpl }); return pushLog.filter(x => x.subs).map(x => x.to); };
+const sentTo = async (table, id, keepQuiet) => { if (!keepQuiet) resetPostQuiet(); pushLog.length = 0; await notifyPost(table, id, { fetchImpl }); return pushLog.filter(x => x.subs).map(x => x.to); };
 
 before(async () => {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -72,10 +72,18 @@ test('opting in per device, and the wording of each kind of post', async () => {
     { id: 'r1', bean_id: 'b1', method: 'Espresso', created_at: t(2) },
     { id: 'r2', bean_id: 'b1', method: 'Espresso', created_at: t(1) },
     { id: 'r3', bean_id: 'b1', method: 'V60', created_at: t(40) }]);
-  await sentTo('brews', 'r1');
+  assert.deepEqual(await sentTo('brews', 'r1'), [], 'brews are their own opt-in');
+  await micah('POST', '/functions/v1/push/subscribe', { sub: mSub, brews: true });
+  assert.deepEqual(await sentTo('brews', 'r1'), [M]);
   assert.equal(pushLog[0].data.body, 'Norm pulled a shot of Kenya AA');
   assert.deepEqual(await sentTo('brews', 'r2'), [], 'a second shot joins the first post');
   assert.deepEqual(await sentTo('brews', 'r3'), [], 'an old brew arriving late is not news');
+
+  // one ping per poster every 3 hours
+  await norm('POST', '/rest/v1/beans', [{ id: 'b3', name: 'Colombia', roaster: 'Ray' }, { id: 'b4', name: 'Brazil', roaster: 'Ray' }]);
+  assert.equal((await sentTo('beans', 'b3')).length, 2);
+  assert.deepEqual(await sentTo('beans', 'b4', true), [], 'too soon after the last one');
+  assert.ok(await notifyPost('beans', 'b4', { fetchImpl, now: Date.now() + 3.1 * 3600e3 }) > 0, 'fine again 3 hours on');
 
   await micah('POST', '/functions/v1/push/subscribe', { sub: mSub, posts: false });
   await norm('POST', '/rest/v1/beans', [{ id: 'b2', name: 'Peru', roaster: 'Ray' }]);

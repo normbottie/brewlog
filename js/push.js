@@ -31,16 +31,18 @@ export async function pushState() {
   return 'off';
 }
 
-/** Whether this device also hears about new posts (null when push is off). */
+/** { posts, brews }: whether this device also hears about new posts, and brews among them (null when push is off). */
 export async function postsPref() {
   const sub = Notification.permission === 'granted' ? await currentSub() : null;
   if (!sub) return null;
-  return (await api('subscribe', { sub: sub.toJSON() })).posts;
+  const r = await api('subscribe', { sub: sub.toJSON() });
+  return { posts: !!r.posts, brews: !!r.brews };
 }
-export async function setPostsPref(on) {
+export async function setPostsPref(change) {
   const sub = await currentSub();
   if (!sub) throw new Error('Notifications are off on this device');
-  return (await api('subscribe', { sub: sub.toJSON(), posts: !!on })).posts;
+  const r = await api('subscribe', { sub: sub.toJSON(), ...change });
+  return { posts: !!r.posts, brews: !!r.brews };
 }
 
 /** Must run straight from a tap: iOS asks for permission only then. */

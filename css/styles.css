@@ -38,6 +38,9 @@
      column on one side, and iOS reports its width here. */
   --safe-left:   env(safe-area-inset-left, 0px);
   --safe-right:  env(safe-area-inset-right, 0px);
+  /* The same room on both sides, so the app stays centred. On an ordinary
+     iPhone held upright both are 0 and nothing changes. */
+  --side: max(var(--safe-left), var(--safe-right));
 
   --ease: cubic-bezier(.22,1,.36,1);
 }
@@ -67,8 +70,8 @@ html { background: var(--espresso); }
 html { touch-action: pan-x pan-y; }
 
 body {
-  padding-left: var(--safe-left);
-  padding-right: var(--safe-right);
+  padding-left: var(--side);
+  padding-right: var(--side);
   background: transparent;
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter",
@@ -306,7 +309,7 @@ select {
 
 #tabbar {
   position: fixed;
-  left: calc(50% + (var(--safe-left) - var(--safe-right)) / 2);
+  left: 50%;
   transform: translateX(-50%);
   bottom: calc(var(--safe-bottom) + 14px);
   z-index: 60;
@@ -1239,7 +1242,7 @@ a.cafe-row:active { transform: scale(.988); }
   backdrop-filter: blur(9px);
   animation: fadeIn .22s ease;
   display: flex; align-items: flex-end; justify-content: center;
-  padding-left: var(--safe-left); padding-right: var(--safe-right);
+  padding-left: var(--side); padding-right: var(--side);
 }
 @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
 .sheet {
@@ -1330,7 +1333,7 @@ body.sheet-open #tabbar, body.sheet-open #update-pill { visibility: hidden; }
 
 .toast {
   position: fixed;
-  left: calc(50% + (var(--safe-left) - var(--safe-right)) / 2); transform: translateX(-50%);
+  left: 50%; transform: translateX(-50%);
   bottom: calc(var(--safe-bottom) + 96px);
   z-index: 200;
   padding: 12px 20px;
@@ -1394,7 +1397,7 @@ body.sheet-open #tabbar, body.sheet-open #update-pill { visibility: hidden; }
     border-left: none;
     border-right: none;
     border-bottom: none;
-    padding: 9px calc(var(--safe-right) + 16px) calc(var(--safe-bottom) + 4px) calc(var(--safe-left) + 16px);
+    padding: 9px calc(var(--side) + 16px) calc(var(--safe-bottom) + 4px);
   }
   #app { padding-bottom: calc(var(--safe-bottom) + 96px); }
 }
@@ -1402,7 +1405,7 @@ body.sheet-open #tabbar, body.sheet-open #update-pill { visibility: hidden; }
 /* pull-to-refresh disc */
 #ptr {
   position: fixed;
-  left: calc(50% + (var(--safe-left) - var(--safe-right)) / 2);
+  left: 50%;
   top: calc(var(--safe-top) + 4px);
   z-index: 90;
   opacity: 0;
@@ -1534,7 +1537,7 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 /* "Brewlog updated · Reload" — the service worker found a newer version. */
 #update-pill {
   position: fixed;
-  left: calc(50% + (var(--safe-left) - var(--safe-right)) / 2); transform: translateX(-50%);
+  left: 50%; transform: translateX(-50%);
   bottom: calc(var(--safe-bottom) + 96px);
   z-index: 190;   /* a toast, when one shows, sits on top */
   padding: 10px 18px;
