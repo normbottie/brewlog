@@ -7,6 +7,8 @@ import * as sb from './supabase.js';
 import { accessToken, isSignedIn, userId, onAuthChange } from './auth.js';
 import { getImageAPIConfig, setImageAPIConfig } from './imaging.js';
 import { fold } from './search.js';
+import { verdictMajority } from './feed.js';
+export { verdictMajority };
 
 // every Supabase request goes out as the signed-in user
 sb.setTokenProvider(accessToken);
@@ -596,9 +598,9 @@ async function summarizeCafe(cafeId) {
   const [latest] = visits;
   const visited_on = latest?.visited_on || '';
   const rating = latest ? Number(latest.rating) || 0 : 0;
-  // the café's thumb leans the way its visits do, like a bag's brews
+  // the café's thumb is what most of its visits say; a mixed bag is Fine
   const avg = verdictAverage(visits.map(v => ({ verdict: verdictOf(v) })));
-  const verdict = avg ? verdictLean(avg.avg) : null;
+  const verdict = avg ? verdictMajority(avg.counts) : null;
   if (cafe.visited_on === visited_on && Number(cafe.rating || 0) === rating && (cafe.verdict ?? null) === verdict) return;
   cafe.visited_on = visited_on;
   cafe.rating = rating;

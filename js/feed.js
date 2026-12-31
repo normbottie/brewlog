@@ -23,6 +23,14 @@ export function brewTime(b) {
 }
 
 const isPlaceholderBean = (b) => b.source === 'bianca' && !b.roaster;
+/** A café's overall thumb: up or down only when most of its visits say so,
+ *  otherwise Fine. (Bags still lean on their average: see verdictLean.) */
+export function verdictMajority(counts) {
+  const n = (counts.up || 0) + (counts.neutral || 0) + (counts.down || 0);
+  if (!n) return null;
+  return counts.up * 2 > n ? 'up' : counts.down * 2 > n ? 'down' : 'neutral';
+}
+
 export const isWish = (c) => !!c && !c.visited_on && !Number(c.rating) && !c.verdict;
 
 /**

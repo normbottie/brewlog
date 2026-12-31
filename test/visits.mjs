@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bl-visits-'));
-const { db, migrateVisits, migrateVerdicts } = await import('../server/server.mjs');
+const { db, migrateVisits, migrateVerdicts, migrateCafeMajority } = await import('../server/server.mjs');
 
 const U = '11111111-1111-4111-8111-111111111111';
 const put = (id, data) => db.prepare('insert into rows (tbl, id, user_id, updated_at, data) values (?, ?, ?, ?, ?)')
@@ -53,4 +53,29 @@ test('stars become thumbs once, and the stars stay', () => {
   assert.equal(row('cafes', 'c-want').verdict, undefined, 'unrated stays unrated');
   assert.ok(row('cafes', 'c-rated').updated_at > '2026-01-01', 'stamped so devices pull it');
   assert.equal(migrateVerdicts(), 0, 'runs only once');
+});
+
+test('a café shows up or down only when most of its visits agree', async () => {
+  const { verdictMajority } = await import('../js/feed.js');
+  assert.equal(verdictMajority({ up: 1, neutral: 2, down: 0 }), 'neutral');
+  assert.equal(verdictMajority({ up: 2, neutral: 1, down: 0 }), 'up');
+  assert.equal(verdictMajority({ up: 2, neutral: 2, down: 0 }), 'neutral', 'a tie is not most');
+  assert.equal(verdictMajority({ up: 1, neutral: 0, down: 2 }), 'down');
+  assert.equal(verdictMajority({ up: 1, neutral: 0, down: 1 }), 'neutral');
+  assert.equal(verdictMajority({ up: 1, neutral: 0, down: 0 }), 'up');
+  assert.equal(verdictMajority({ up: 0, neutral: 0, down: 0 }), null);
+});
+
+test('existing cafés are redone once by majority', () => {
+  const U = 'u-maj', at = '2026-01-01T00:00:00.000Z';
+  const put = db.prepare(`insert into rows (tbl, id, user_id, updated_at, data) values (?, ?, ?, ?, ?)`);
+  put.run('cafes', 'c-maj', U, at, JSON.stringify({ id: 'c-maj', name: 'Mixed', verdict: 'up' }));
+  for (const [id, v] of [['m1', 'up'], ['m2', 'neutral'], ['m3', 'neutral']]) put.run('visits', id, U, at, JSON.stringify({ id, cafe_id: 'c-maj', verdict: v }));
+  put.run('cafes', 'c-maj2', U, at, JSON.stringify({ id: 'c-maj2', name: 'Loved', verdict: 'up' }));
+  for (const [id, v] of [['m4', 'up'], ['m5', 'up'], ['m6', 'neutral']]) put.run('visits', id, U, at, JSON.stringify({ id, cafe_id: 'c-maj2', verdict: v }));
+  const get = (id) => JSON.parse(db.prepare(`select data from rows where tbl = 'cafes' and id = ?`).get(id).data);
+  assert.ok(migrateCafeMajority() >= 1);
+  assert.equal(get('c-maj').verdict, 'neutral');
+  assert.equal(get('c-maj2').verdict, 'up');
+  assert.equal(migrateCafeMajority(), 0, 'only once');
 });

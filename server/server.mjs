@@ -175,6 +175,39 @@ export function migrateVerdicts() {
   return n;
 }
 
+/* A café's overall thumb became "what most of its visits say" (js/feed.js
+   verdictMajority); work it out once for the cafés already there. */
+export function migrateCafeMajority() {
+  if (db.prepare(`select 1 from meta where k = 'migrated:cafe-majority'`).get()) return 0;
+  const byCafe = new Map();
+  for (const r of db.prepare(`select data from rows where tbl = 'visits'`).all()) {
+    const v = JSON.parse(r.data);
+    if (v.deleted || !v.cafe_id) continue;
+    const verdict = v.verdict || starsToVerdict(Number(v.rating) || 0);
+    if (!verdict) continue;
+    const c = byCafe.get(v.cafe_id) || { up: 0, neutral: 0, down: 0 };
+    c[verdict]++;
+    byCafe.set(v.cafe_id, c);
+  }
+  let n = 0;
+  tx(() => {
+    const put = db.prepare(`update rows set data = ?, updated_at = ? where tbl = 'cafes' and id = ?`);
+    for (const r of db.prepare(`select id, data from rows where tbl = 'cafes'`).all()) {
+      const d = JSON.parse(r.data);
+      const c = byCafe.get(r.id);
+      if (d.deleted || !c) continue;
+      const total = c.up + c.neutral + c.down;
+      const verdict = c.up * 2 > total ? 'up' : c.down * 2 > total ? 'down' : 'neutral';
+      if (d.verdict === verdict) continue;
+      const at = stamp();
+      put.run(JSON.stringify({ ...d, verdict, updated_at: at }), at, r.id);
+      n++;
+    }
+    db.prepare(`insert into meta (k, v) values ('migrated:cafe-majority', ?)`).run(stamp());
+  });
+  return n;
+}
+
 /* --------------------------------------------------------------- users -- */
 
 function profileOut(p) {
@@ -1232,6 +1265,8 @@ if (process.argv[1] && import.meta.url.endsWith(path.basename(process.argv[1])))
   if (moved) console.log(`[api] gave ${moved} cafés their first visit row`);
   const thumbed = migrateVerdicts();
   if (thumbed) console.log(`[api] gave ${thumbed} cafés and visits a thumb for their stars`);
+  const majority = migrateCafeMajority();
+  if (majority) console.log(`[api] ${majority} cafés now show what most of their visits say`);
   server.listen(PORT, () => {
     console.log(`[api] listening on :${PORT}, data in ${DATA_DIR}, Access ${accessConfigured ? 'on' : 'NOT CONFIGURED (all requests refused)'}`);
   });
