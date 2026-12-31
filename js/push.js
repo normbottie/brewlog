@@ -1,4 +1,5 @@
-/* Notifications when someone hearts what you logged. Web push from the
+/* Notifications when someone hearts or comments on what you logged, and
+   (if this device opts in) when someone posts. Web push from the
    Brewlog server (server/push.mjs). On an iPhone only the Home Screen app
    can get them. */
 
@@ -30,14 +31,26 @@ export async function pushState() {
   return 'off';
 }
 
+/** Whether this device also hears about new posts (null when push is off). */
+export async function postsPref() {
+  const sub = Notification.permission === 'granted' ? await currentSub() : null;
+  if (!sub) return null;
+  return (await api('subscribe', { sub: sub.toJSON() })).posts;
+}
+export async function setPostsPref(on) {
+  const sub = await currentSub();
+  if (!sub) throw new Error('Notifications are off on this device');
+  return (await api('subscribe', { sub: sub.toJSON(), posts: !!on })).posts;
+}
+
 /** Must run straight from a tap: iOS asks for permission only then. */
-export async function enablePush() {
+export async function enablePush({ posts } = {}) {
   const perm = await Notification.requestPermission();
   if (perm !== 'granted') return pushState();
   const { key } = await api('key');
   const reg = await navigator.serviceWorker.ready;
   const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
-  await api('subscribe', { sub: sub.toJSON() });
+  await api('subscribe', typeof posts === 'boolean' ? { sub: sub.toJSON(), posts } : { sub: sub.toJSON() });
   return 'on';
 }
 

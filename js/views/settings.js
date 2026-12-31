@@ -10,7 +10,7 @@ import {
 import { h, esc, toast, confirmSheet, ownerBadge } from '../ui.js';
 import { signIn, signOut, currentUser, isSignedIn, redirectURL } from '../auth.js';
 import { GEMINI_PROXY } from '../config.js';
-import { pushState, enablePush, disablePush, testPush, standalone } from '../push.js';
+import { pushState, enablePush, disablePush, testPush, standalone, postsPref, setPostsPref } from '../push.js';
 import { seedDemoData } from '../seed.js';
 
 /* One member in the admin list. Pending accounts sort to the top and get
@@ -130,6 +130,14 @@ export async function render(root) {
           <button class="btn" style="flex:1" data-push-test hidden>Send a test</button>
           <button class="btn-danger" data-push-off hidden>Turn off</button>
         </div>
+        <label class="share-row" data-push-posts-row hidden style="margin-top:14px">
+          <div style="flex:1;min-width:0">
+            <div style="font-weight:600;font-size:15px">New posts</div>
+            <div class="hint" style="margin:2px 0 0">Also tell me when someone posts a visit, a brew or a new bag.</div>
+          </div>
+          <input type="checkbox" data-push-posts>
+          <span class="switch"></span>
+        </label>
       </div>
       </details>
 
@@ -468,9 +476,20 @@ export async function render(root) {
   const pushMsg = view.querySelector('[data-push-msg]');
   const pushNote = view.querySelector('[data-push-note]');
   const [pOn, pTest, pOff] = ['on', 'test', 'off'].map(k => view.querySelector(`[data-push-${k}]`));
+  const postsRow = view.querySelector('[data-push-posts-row]');
+  const postsBox = view.querySelector('[data-push-posts]');
+  postsBox.addEventListener('change', async () => {
+    const want = postsBox.checked;
+    postsBox.disabled = true;
+    try { postsBox.checked = await setPostsPref(want); toast(postsBox.checked ? 'You’ll hear about new posts' : 'No more new-post notifications'); }
+    catch (err) { postsBox.checked = !want; toast(`Couldn’t change that: ${err.message}`); }
+    postsBox.disabled = false;
+  });
   async function paintPush(state) {
     state = state || await pushState().catch(() => 'unsupported');
     pOn.hidden = pTest.hidden = pOff.hidden = true;
+    postsRow.hidden = state !== 'on';
+    if (state === 'on') postsPref().then(v => { postsBox.checked = !!v; }).catch(() => {});
     pushNote.textContent = state === 'on' ? 'On' : 'Off';
     if (state === 'unsupported') {
       pushMsg.textContent = standalone() ? 'This device can’t get notifications from Brewlog.'
@@ -478,10 +497,10 @@ export async function render(root) {
     } else if (state === 'denied') {
       pushMsg.textContent = 'Notifications are blocked for Brewlog. Allow them in this device’s settings, then come back.';
     } else if (state === 'on') {
-      pushMsg.textContent = 'On for this device: you’ll hear when someone hearts something you logged.';
+      pushMsg.textContent = 'On for this device: you’ll hear when someone hearts or comments on something you logged.';
       pTest.hidden = pOff.hidden = false;
     } else {
-      pushMsg.textContent = 'Get a notification on this device when someone hearts something you logged.';
+      pushMsg.textContent = 'Get a notification on this device when someone hearts or comments on something you logged, and if you like, when someone posts.';
       pOn.hidden = false;
     }
   }

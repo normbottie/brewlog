@@ -257,13 +257,15 @@ async function offerPush(slot) {
   if (await pushState().catch(() => 'unsupported') !== 'off') return;
   slot.innerHTML = `<div class="glass push-ask">
     <div class="push-ask-t">${icon('heart')}<span>Get a notification when someone hearts or comments on your posts.</span></div>
+    <label class="share-row push-ask-posts"><span style="flex:1">Also when someone posts</span>
+      <input type="checkbox" data-posts><span class="switch"></span></label>
     <div class="push-ask-b"><button type="button" class="btn-primary btn-sm" data-on>Turn on</button>
       <button type="button" class="btn-sm" data-later>Not now</button></div></div>`;
   const done = () => { try { localStorage.setItem(LS_PUSH_ASK, '1'); } catch {} slot.innerHTML = ''; };
   slot.querySelector('[data-later]').onclick = () => { done(); toast('You can turn them on in Settings later'); };
   slot.querySelector('[data-on]').onclick = async () => {
     try {
-      const st = await enablePush();
+      const st = await enablePush({ posts: slot.querySelector('[data-posts]').checked });
       done();
       toast(st === 'on' ? 'Notifications on' : st === 'denied' ? 'Notifications are blocked in iPhone Settings' : 'Notifications not turned on');
     } catch (err) { toast(`Couldn’t turn them on: ${err.message}`); }

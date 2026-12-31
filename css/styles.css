@@ -34,6 +34,10 @@
 
   --safe-top:    env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* Foldable inner screen / landscape: the camera and status icons sit in a
+     column on one side, and iOS reports its width here. */
+  --safe-left:   env(safe-area-inset-left, 0px);
+  --safe-right:  env(safe-area-inset-right, 0px);
 
   --ease: cubic-bezier(.22,1,.36,1);
 }
@@ -63,6 +67,8 @@ html { background: var(--espresso); }
 html { touch-action: pan-x pan-y; }
 
 body {
+  padding-left: var(--safe-left);
+  padding-right: var(--safe-right);
   background: transparent;
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter",
@@ -300,7 +306,7 @@ select {
 
 #tabbar {
   position: fixed;
-  left: 50%;
+  left: calc(50% + (var(--safe-left) - var(--safe-right)) / 2);
   transform: translateX(-50%);
   bottom: calc(var(--safe-bottom) + 14px);
   z-index: 60;
@@ -1233,6 +1239,7 @@ a.cafe-row:active { transform: scale(.988); }
   backdrop-filter: blur(9px);
   animation: fadeIn .22s ease;
   display: flex; align-items: flex-end; justify-content: center;
+  padding-left: var(--safe-left); padding-right: var(--safe-right);
 }
 @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
 .sheet {
@@ -1323,7 +1330,7 @@ body.sheet-open #tabbar, body.sheet-open #update-pill { visibility: hidden; }
 
 .toast {
   position: fixed;
-  left: 50%; transform: translateX(-50%);
+  left: calc(50% + (var(--safe-left) - var(--safe-right)) / 2); transform: translateX(-50%);
   bottom: calc(var(--safe-bottom) + 96px);
   z-index: 200;
   padding: 12px 20px;
@@ -1379,6 +1386,7 @@ body.sheet-open #tabbar, body.sheet-open #update-pill { visibility: hidden; }
   #app { min-height: calc(100lvh + 2px); padding-top: calc(var(--safe-top) + 8px); }
 
   #tabbar {
+    left: 50%;
     bottom: 0;
     width: 100%;
     max-width: none;
@@ -1386,7 +1394,7 @@ body.sheet-open #tabbar, body.sheet-open #update-pill { visibility: hidden; }
     border-left: none;
     border-right: none;
     border-bottom: none;
-    padding: 9px 16px calc(var(--safe-bottom) + 4px);
+    padding: 9px calc(var(--safe-right) + 16px) calc(var(--safe-bottom) + 4px) calc(var(--safe-left) + 16px);
   }
   #app { padding-bottom: calc(var(--safe-bottom) + 96px); }
 }
@@ -1394,7 +1402,7 @@ body.sheet-open #tabbar, body.sheet-open #update-pill { visibility: hidden; }
 /* pull-to-refresh disc */
 #ptr {
   position: fixed;
-  left: 50%;
+  left: calc(50% + (var(--safe-left) - var(--safe-right)) / 2);
   top: calc(var(--safe-top) + 4px);
   z-index: 90;
   opacity: 0;
@@ -1526,7 +1534,7 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 /* "Brewlog updated · Reload" — the service worker found a newer version. */
 #update-pill {
   position: fixed;
-  left: 50%; transform: translateX(-50%);
+  left: calc(50% + (var(--safe-left) - var(--safe-right)) / 2); transform: translateX(-50%);
   bottom: calc(var(--safe-bottom) + 96px);
   z-index: 190;   /* a toast, when one shows, sits on top */
   padding: 10px 18px;
@@ -1795,3 +1803,6 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 .push-ask-t { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.4; }
 .push-ask-t svg { width: 18px; height: 18px; flex: 0 0 auto; margin-top: 1px; color: var(--tan-bright); }
 .push-ask-b { display: flex; gap: 8px; margin-top: 10px; }
+.push-ask-posts { margin-top: 10px; font-size: 14px; }
+/* the hidden attribute always wins over a display set by a class (.btn-primary etc.) */
+[hidden] { display: none !important; }

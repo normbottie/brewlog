@@ -92,6 +92,10 @@ db.exec(`
     created_at text not null
   );
 `);
+/* Each device chooses whether it also hears about new posts. */
+if (!db.prepare(`select 1 from pragma_table_info('push_subs') where name = 'posts'`).get()) {
+  db.exec(`alter table push_subs add column posts integer not null default 0`);
+}
 
 /* Signing secret for short-lived image links; kept so links survive restarts. */
 let SIGN_KEY = db.prepare(`select v from meta where k = 'sign_key'`).get()?.v;
@@ -335,6 +339,9 @@ function upsertRows(me, table, body) {
       if (!existing && !row.deleted) notifyComment(owner, row).catch(err => console.error('[push]', err.message));
     }
   }
+  if (POST_TABLES[table]) {
+    for (const { row, existing } of plan) if (!existing && !row.deleted) queuePost(table, row.id);
+  }
 }
 
 /* ------------------------------------------------------------- hearts -- */
@@ -407,10 +414,10 @@ function cardWords(c, whose = 'your') {
 
 export const postURL = (card) => `#/post/${encodeURIComponent(card)}`;
 
-async function pushTo(userIds, data, fetchImpl) {
+async function pushTo(userIds, data, fetchImpl, only = '1 = 1') {
   let sent = 0;
   for (const uid of userIds) {
-    const subs = db.prepare('select endpoint, sub from push_subs where user_id = ?').all(uid);
+    const subs = db.prepare(`select endpoint, sub from push_subs where user_id = ? and ${only}`).all(uid);
     pushLog.push({ to: uid, data, subs: subs.length });
     for (const s of subs) {
       try {
@@ -450,6 +457,86 @@ export async function notifyComment(fromId, row, { fetchImpl } = {}) {
   return sent;
 }
 
+/* ---------------------------------------------------------- new posts -- */
+/* Devices that opted in hear when someone they can see posts. The ping waits a
+   couple of minutes, so the photos and a quick edit land first and a café
+   added together with its visit is one post, not two. */
+const POST_TABLES = { beans: 'bean', visits: 'visit', brews: 'brews', cafes: 'wish' };
+const POST_DELAY_MS = Number(process.env.BREWLOG_POST_NOTIFY_MS ?? 120000);
+const POST_MAX_AGE_MS = 36 * 3600 * 1000;   // an old row arriving from a phone that was offline is not news
+const STACK_GAP_MS = 3 * 3600 * 1000;        // as js/feed.js: brews this close join one post
+const LEGACY_NOTE = 'Tasting notes from the bag, before ratings moved to brews.';
+const ESPRESSO = /espresso|ristretto|lungo|cortado|latte|cappuccino|flat white|macchiato|americano/i;
+const postTimers = new Map();
+function queuePost(table, id) {
+  const key = `${table}:${id}`;
+  if (postTimers.has(key) || !(POST_DELAY_MS >= 0)) return;
+  postTimers.set(key, setTimeout(() => {
+    postTimers.delete(key);
+    notifyPost(table, id).catch(err => console.error('[push]', err.message));
+  }, POST_DELAY_MS).unref());
+}
+const rowData = (tbl, id) => {
+  const r = db.prepare('select user_id, data from rows where tbl = ? and id = ?').get(tbl, id);
+  return r && { owner: r.user_id, d: JSON.parse(r.data) };
+};
+
+/** What the post says, as the feed headline does, or null if it isn't a post of its own. */
+export function postNews(table, id, now = Date.now()) {
+  const r = rowData(table, id);
+  if (!r || r.d.deleted) return null;
+  const { owner, d } = r;
+  const made = Date.parse(d.created_at || '');
+  if (!(now - made < POST_MAX_AGE_MS)) return null;
+  const who = getProfile(owner)?.display_name || 'Someone';
+  if (table === 'beans') {
+    if (d.source === 'bianca' && !d.roaster) return null;   // a placeholder bag from the machine
+    return { owner, card: `bean:${id}`, text: `${who} opened a new bag of ${d.name || 'beans'}` };
+  }
+  if (table === 'visits') {
+    const cafe = rowData('cafes', d.cafe_id);
+    if (!cafe || cafe.d.deleted) return null;
+    return { owner, card: `visit:${id}`, text: `${who} went to ${cafe.d.name || 'a café'}` };
+  }
+  if (table === 'cafes') {
+    if (d.visited_on || Number(d.rating) || d.verdict) return null;
+    const visited = db.prepare(`select data from rows where tbl = 'visits' and user_id = ?`).all(owner)
+      .some(v => { const x = JSON.parse(v.data); return x.cafe_id === id && !x.deleted; });
+    if (visited) return null;
+    return { owner, card: `wish:${id}`, text: `${who} wants to go to ${d.name || 'a café'}` };
+  }
+  if (table === 'brews') {
+    if (d.notes === LEGACY_NOTE) return null;
+    const bean = rowData('beans', d.bean_id);
+    if (!bean || bean.d.deleted) return null;
+    // another brew of the same bag just before this one: this brew joins that post
+    const t = Date.parse(d.created_at);
+    const earlier = db.prepare(`select data from rows where tbl = 'brews' and user_id = ? and id != ?`).all(owner, id)
+      .some(x => { const b = JSON.parse(x.data); const bt = Date.parse(b.created_at);
+        return !b.deleted && b.bean_id === d.bean_id && bt <= t && t - bt <= STACK_GAP_MS; });
+    if (earlier) return null;
+    const shot = ESPRESSO.test(d.method || '') || !!d.shot;
+    return { owner, card: `brews:${id}`, text: `${who} ${shot ? 'pulled a shot of' : 'brewed'} ${bean.d.name || 'a bag'}` };
+  }
+  return null;
+}
+
+export async function notifyPost(table, id, { fetchImpl, now } = {}) {
+  const news = postNews(table, id, now);
+  if (!news) return 0;
+  const shared = sharers();
+  const people = db.prepare('select distinct user_id from push_subs where posts = 1 and user_id != ?').all(news.owner);
+  let sent = 0;
+  for (const { user_id: uid } of people) {
+    const u = db.prepare('select approved, is_admin from profiles where user_id = ?').get(uid);
+    const meLike = { id: uid, admin: !!u?.is_admin, approved: !!(u?.approved || u?.is_admin) };
+    if (!canRead(meLike, news.owner, shared)) continue;
+    sent += await pushTo([uid], { title: 'Brewlog', body: news.text, tag: `post:${news.card}`, url: postURL(news.card) },
+      fetchImpl, 'posts = 1');
+  }
+  return sent;
+}
+
 export const pushLog = [];   // what was sent, for the tests
 export async function notifyHeart(fromId, row, { fetchImpl } = {}) {
   const c = cardRow(row.card);
@@ -472,7 +559,11 @@ async function handlePush(req, res, me, what) {
       on conflict (endpoint) do update set user_id = excluded.user_id, sub = excluded.sub, ua = excluded.ua`)
       .run(sub.endpoint, me.id, JSON.stringify({ endpoint: sub.endpoint, keys: sub.keys }),
         String(req.headers['user-agent'] || '').slice(0, 200), stamp());
-    return send(res, 200, { ok: true });
+    if (typeof body.posts === 'boolean') {
+      db.prepare('update push_subs set posts = ? where endpoint = ?').run(body.posts ? 1 : 0, sub.endpoint);
+    }
+    const r = db.prepare('select posts from push_subs where endpoint = ?').get(sub.endpoint);
+    return send(res, 200, { ok: true, posts: !!r?.posts });
   }
   if (what === 'unsubscribe') {
     db.prepare('delete from push_subs where endpoint = ? and user_id = ?').run(String(body?.endpoint || ''), me.id);

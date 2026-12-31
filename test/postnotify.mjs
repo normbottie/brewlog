@@ -1,0 +1,83 @@
+/* Devices that opt in hear about new posts, once per post, worded like the feed. */
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bl-posts-'));
+process.env.DATA_DIR = dir;
+process.env.BREWLOG_DEV_IDENTITY = '1';
+process.env.BREWLOG_POST_NOTIFY_MS = '-1';   // no timers: the test calls notifyPost itself
+const { db, server, notifyPost, pushLog } = await import('../server/server.mjs');
+
+let base;
+const as = (email) => async (method, p, body) => {
+  const r = await fetch(base + p, { method, headers: { 'Content-Type': 'application/json', 'x-dev-email': email },
+    body: body === undefined ? undefined : JSON.stringify(body) });
+  const t = await r.text();
+  return { status: r.status, body: t ? JSON.parse(t) : null };
+};
+const norm = as('norm@example.com'), micah = as('micah@example.com'), quiet = as('quiet@example.com');
+let N, M, Q;
+const subFor = (tag) => {
+  const ua = crypto.createECDH('prime256v1'); ua.generateKeys();
+  return { endpoint: `https://push.example.com/${tag}`, keys: { p256dh: ua.getPublicKey().toString('base64url'), auth: crypto.randomBytes(16).toString('base64url') } };
+};
+const fetchImpl = async () => ({ status: 201 });
+const sentTo = async (table, id) => { pushLog.length = 0; await notifyPost(table, id, { fetchImpl }); return pushLog.filter(x => x.subs).map(x => x.to); };
+
+before(async () => {
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+  N = (await norm('GET', '/auth/v1/user')).body.id;
+  M = (await micah('GET', '/auth/v1/user')).body.id;
+  Q = (await quiet('GET', '/auth/v1/user')).body.id;
+  db.prepare(`update profiles set share_log = 1, approved = 1, display_name = 'Norm' where user_id = ?`).run(N);
+  db.prepare(`update profiles set share_log = 1, approved = 1, display_name = 'Micah' where user_id = ?`).run(M);
+  db.prepare(`update profiles set share_log = 0, approved = 1, display_name = 'Quiet' where user_id = ?`).run(Q);
+});
+after(() => { server.close(); db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+test('opting in per device, and the wording of each kind of post', async () => {
+  const mSub = subFor('micah'), qSub = subFor('quiet');
+  let r = await micah('POST', '/functions/v1/push/subscribe', { sub: mSub });
+  assert.equal(r.body.posts, false, 'off unless asked for');
+  await norm('POST', '/rest/v1/beans', [{ id: 'b1', name: 'Kenya AA', roaster: 'Ray' }]);
+  assert.deepEqual(await sentTo('beans', 'b1'), [], 'not opted in: nothing');
+
+  r = await micah('POST', '/functions/v1/push/subscribe', { sub: mSub, posts: true });
+  assert.equal(r.body.posts, true);
+  assert.equal((await micah('POST', '/functions/v1/push/subscribe', { sub: mSub })).body.posts, true, 'a plain re-subscribe keeps the choice');
+  await quiet('POST', '/functions/v1/push/subscribe', { sub: qSub, posts: true });
+
+  assert.deepEqual((await sentTo('beans', 'b1')).sort(), [M, Q].sort());
+  assert.equal(pushLog.find(x => x.to === M).data.body, 'Norm opened a new bag of Kenya AA');
+  assert.equal(pushLog.find(x => x.to === M).data.url, '#/post/bean%3Ab1');
+
+  await quiet('POST', '/rest/v1/beans', [{ id: 'bq', name: 'Secret', roaster: 'X' }]);
+  assert.deepEqual(await sentTo('beans', 'bq'), [], 'Quiet doesn’t share, and never hears about their own post');
+
+  await norm('POST', '/rest/v1/cafes', [{ id: 'c1', name: 'Ray’s' }, { id: 'c2', name: 'Later Place' }]);
+  await norm('POST', '/rest/v1/visits', [{ id: 'v1', cafe_id: 'c1', verdict: 'up' }]);
+  assert.equal((await sentTo('visits', 'v1')).length, 2);
+  assert.equal(pushLog[0].data.body, 'Norm went to Ray’s');
+  assert.deepEqual(await sentTo('cafes', 'c1'), [], 'a café with a visit is the visit’s post');
+  await sentTo('cafes', 'c2');
+  assert.equal(pushLog[0].data.body, 'Norm wants to go to Later Place');
+
+  const t = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+  await norm('POST', '/rest/v1/brews', [
+    { id: 'r1', bean_id: 'b1', method: 'Espresso', created_at: t(2) },
+    { id: 'r2', bean_id: 'b1', method: 'Espresso', created_at: t(1) },
+    { id: 'r3', bean_id: 'b1', method: 'V60', created_at: t(40) }]);
+  await sentTo('brews', 'r1');
+  assert.equal(pushLog[0].data.body, 'Norm pulled a shot of Kenya AA');
+  assert.deepEqual(await sentTo('brews', 'r2'), [], 'a second shot joins the first post');
+  assert.deepEqual(await sentTo('brews', 'r3'), [], 'an old brew arriving late is not news');
+
+  await micah('POST', '/functions/v1/push/subscribe', { sub: mSub, posts: false });
+  await norm('POST', '/rest/v1/beans', [{ id: 'b2', name: 'Peru', roaster: 'Ray' }]);
+  assert.deepEqual(await sentTo('beans', 'b2'), [Q], 'turned off again');
+});
