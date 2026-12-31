@@ -2,10 +2,10 @@
 
 import {
   getCafe, saveCafe, removeCafe, isForeign, membersById, canEdit, isWishlist,
-  beansForCafe, beanImageURL, listVisits, visitPhotoURL,
+  beansForCafe, beanImageURL, listVisits, visitPhotoURL, verdictOf,
 } from '../store.js';
 import { visitSheet, showVisitPhoto } from './visit-sheet.js';
-import { h, esc, icon, stars, toast, confirmSheet, fmtDate, ownerBadge, goReplace, goBack } from '../ui.js';
+import { h, esc, icon, toast, confirmSheet, fmtDate, ownerBadge, goReplace, goBack, verdictTag, thumbIcon } from '../ui.js';
 import { loadGoogleMaps, createMap, htmlMarker, mapUnavailable } from '../gmap.js';
 
 export async function render(root, id) {
@@ -29,7 +29,7 @@ export async function render(root, id) {
   const visitCard = (v) => `<div class="glass visit-card" data-visit="${esc(v.id)}" ${locked ? '' : 'role="button" tabindex="0"'}>
       <div class="visit-head">
         <span class="visit-date">${fmtDate(v.visited_on)}</span>
-        ${Number(v.rating) ? stars(Number(v.rating)) : '<span class="hint" style="margin:0">No stars</span>'}
+        ${verdictTag(verdictOf(v)) || '<span class="hint" style="margin:0">No rating</span>'}
         ${locked ? '' : `<span class="chev">${icon('back')}</span>`}
       </div>
       ${v.notes ? `<div class="visit-notes">${esc(v.notes)}</div>` : ''}
@@ -53,7 +53,10 @@ export async function render(root, id) {
         <h2 style="margin:0;font-size:23px;letter-spacing:-.02em">${esc(cafe.name || 'Untitled')}</h2>
         <div class="hint" style="margin-top:5px">${esc(cafe.address || 'No address')}</div>
         ${want ? `<div class="chip chip-want" style="margin-top:14px">Not visited yet</div>`
-          : `<div style="margin-top:14px">${stars(Number(cafe.rating) || 0, { size: 'lg' })}</div>
+          : `<div class="cafe-verdict" style="margin-top:14px">${verdictTag(verdictOf(cafe), { size: 18 }) || '<span class="hint" style="margin:0">Not rated</span>'}
+               ${visits.length > 1 ? `<span class="verdict-mix">${['up', 'neutral', 'down'].map(k => {
+                 const n = visits.filter(v => verdictOf(v) === k).length;
+                 return n ? `<span>${thumbIcon(k, 13, 'currentColor')} ${n}</span>` : ''; }).join('')}</span>` : ''}</div>
              <div class="hint" style="margin-top:6px">${[
                visits.length ? (visits.length === 1 ? '1 visit' : `${visits.length} visits`) : '',
                cafe.visited_on ? `last ${fmtDate(cafe.visited_on)}` : ''].filter(Boolean).join(' · ')}</div>`}

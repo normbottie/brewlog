@@ -23,7 +23,7 @@ export function brewTime(b) {
 }
 
 const isPlaceholderBean = (b) => b.source === 'bianca' && !b.roaster;
-export const isWish = (c) => !!c && !c.visited_on && !Number(c.rating);
+export const isWish = (c) => !!c && !c.visited_on && !Number(c.rating) && !c.verdict;
 
 /**
  * @returns cards, newest first: { key, kind: 'brews'|'bean'|'visit'|'wish', user_id, at: Date, ... }

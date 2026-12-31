@@ -3,16 +3,16 @@
 
 import {
   listBeans, listCafes, allVisits, membersById, sharingMembers, beanImageURL, brewImageURL,
-  visitPhotoURL, ratedOf, AXES, BREW_VERDICTS, heartsByCard, toggleHeart,
+  visitPhotoURL, ratedOf, AXES, BREW_VERDICTS, heartsByCard, toggleHeart, verdictOf,
   commentsByCard, addComment, removeComment,
 } from '../store.js';
 import { idb } from '../idb.js';
 import { userId } from '../auth.js';
-import { h, esc, icon, stars, ownerBadge, empty, goBack, toast, confirmSheet } from '../ui.js';
+import { h, esc, icon, ownerBadge, empty, goBack, toast, confirmSheet, verdictTag } from '../ui.js';
 import { thumbIcon, brewSheet } from './brew-sheet.js';
 import { radarMini } from '../radar.js';
 import { showVisitPhoto, visitSheet } from './visit-sheet.js';
-import { buildFeed, ago, localDayOf } from '../feed.js';
+import { buildFeed, ago } from '../feed.js';
 
 const PAGE = 30;
 const LS_ORDER = 'brewlog.feed.order';
@@ -66,8 +66,17 @@ function brewRow(b) {
   </a>`;
 }
 
-function visitDay(day, now) {
-  const d = new Date(`${day}T12:00:00`);
+/* When it happened: a visit's day, a brew's time, otherwise when it was posted. */
+function whenOf(card) {
+  if (card.kind === 'visit' && card.visit.visited_on) return new Date(`${card.visit.visited_on}T12:00:00`);
+  return card.kind === 'brews' ? card.happened : card.at;
+}
+function dayLabel(d, now = new Date()) {
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 86400000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  if (diff > 1 && diff < 7) return d.toLocaleDateString(undefined, { weekday: 'long' });
   return d.toLocaleDateString(undefined, d.getFullYear() === now.getFullYear()
     ? { weekday: 'short', month: 'short', day: 'numeric' }
     : { month: 'short', day: 'numeric', year: 'numeric' });
@@ -100,13 +109,14 @@ function body(card, forceOpen = false) {
     const rated = Object.keys(avg).length;
     const one = brews.length === 1 ? brews[0] : null;
     const open = forceOpen || state.open.has(card.key);
+    const bag = [card.bean.roaster, one?.recipe].filter(Boolean).map(esc).join(' · ');
     return {
+      rating: one ? verdictTag(one.verdict) : `<span class="fc-mix">${verdictMix(brews)}</span>`,
       text: `${one?.notes ? `<div class="fc-note">${esc(one.notes)}</div>` : ''}
-      <div class="fc-meta">
-        ${card.bean.roaster || one?.recipe ? `<span class="fc-bag">${esc(card.bean.roaster || '')}${one && one.recipe ? `${card.bean.roaster ? ' · ' : ''}${esc(one.recipe)}` : ''}</span>` : ''}
-        <span class="fc-mix">${verdictMix(brews)}</span>
+      ${bag || rated ? `<div class="fc-meta">
+        ${bag ? `<span class="fc-bag">${bag}</span>` : ''}
         ${rated ? `<span class="fc-radar" aria-label="Tasting compass">${radarMini(avg, 38)}</span>` : ''}
-      </div>
+      </div>` : ''}
       ${one ? '' : `<button type="button" class="linky fc-toggle" data-toggle="${esc(card.key)}" aria-expanded="${open}">
           ${open ? 'Hide' : `Show ${count(brews.length, card.espresso ? 'shot' : 'cup', card.espresso ? 'shots' : 'cups')}`}</button>`}`,
       media: photoStack(withPhoto.map(b => ({ tag: 'a', attr: `href="#/brew/${esc(b.id)}"`,
@@ -123,21 +133,29 @@ function body(card, forceOpen = false) {
   }
   if (card.kind === 'visit') {
     const v = card.visit;
-    /* Posts sit where they were posted (that's when they're news); a visit
-       logged later says when it really was. */
-    const when = state.order === 'posted' && v.visited_on && v.visited_on !== localDayOf(card.at)
-      ? `<div class="fc-when">${icon('calendar')}Visited ${esc(visitDay(v.visited_on, card.at))}</div>` : '';
     const photos = v.photos || [];
     return {
-      text: `${v.notes ? `<div class="fc-note">${esc(v.notes)}</div>` : ''}
-      ${Number(v.rating) ? `<div class="fc-stars">${stars(Number(v.rating))}</div>` : ''}
-      ${when}
-      ${!Number(v.rating) && !v.notes ? `<div class="fc-sub">${esc(card.cafe.address || '')}</div>` : ''}`,
+      rating: verdictTag(verdictOf(v)),
+      text: v.notes ? `<div class="fc-note">${esc(v.notes)}</div>` : '',
       media: photoStack(photos.map(p => ({ tag: 'button', attr: `type="button" data-vphoto="${esc(v.id)}:${esc(p.id)}"`,
         img: `<img data-vimg="${esc(v.id)}:${esc(p.id)}" data-size="full" alt="">` })), forceOpen),
     };
   }
-  return { text: `<div class="fc-sub">${esc(card.cafe.address || '')}</div>` };
+  return { rating: '<span class="fc-want">Want to go</span>', text: card.cafe.address ? `<div class="fc-sub">${esc(card.cafe.address)}</div>` : '' };
+}
+
+let savedY = null;               // where the feed was scrolled when you left it
+const aspects = new Map();       // photo -> its shape, so tiles don't jump as they load
+function restoreScroll() {
+  if (savedY == null) return;
+  const y = savedY;
+  let moved = false;
+  const stop = () => { moved = true; };
+  addEventListener('touchstart', stop, { once: true, passive: true });
+  addEventListener('wheel', stop, { once: true, passive: true });
+  requestAnimationFrame(() => window.scrollTo(0, y));
+  // once photos have taken their size, settle there again (unless you've moved)
+  setTimeout(() => { if (!moved) window.scrollTo(0, y); removeEventListener('touchstart', stop); removeEventListener('wheel', stop); }, 450);
 }
 
 const drafts = new Map();   // card key -> unsent comment, kept across redraws
@@ -210,8 +228,8 @@ export async function render(root, postKey = null) {
     else location.hash = `#/cafe/${c.cafe.id}`;
   }
 
-  /* Laid out like a Reddit post: who and what, the note and the rating down
-     the left; the photos on the right. */
+  /* Line one says who did what ("Norm went to …"), line two when and how it
+     went; the note and the rest follow, with the photos on the right. */
   const cardHTML = (c) => {
     const part = body(c, !!postKey);
     const inline = postKey || !part.media;   // the post shows its photos underneath
@@ -219,22 +237,20 @@ export async function render(root, postKey = null) {
       <div class="fc-row">
         <div class="fc-main">
           <header class="fc-head">${ownerBadge(members.get(c.user_id), { compact: true })}
-            <span class="fc-who">${esc(who(c.user_id))}</span>
-            ${(() => { const t = state.order === 'happened' && !postKey ? c.happened : c.at;
-              return `<time class="fc-ago" datetime="${t.toISOString()}">· ${esc(ago(t, now))}</time>`; })()}
-            ${postKey && canEdit(c) ? `<button type="button" class="btn-ghost fc-edit" data-edit>Edit</button>` : ''}</header>
-          <div class="fc-line">${headline(c, null)}</div>
+            <span class="fc-line">${headline(c, who(c.user_id))}</span></header>
+          <div class="fc-sub2"><time datetime="${whenOf(c).toISOString()}">${esc(dayLabel(whenOf(c), now))}</time>${
+            part.rating ? `<span class="fc-dot" aria-hidden="true">·</span>${part.rating}` : ''}</div>
           ${part.text}
         </div>
         ${inline ? '' : `<div class="fc-media">${part.media}</div>`}
       </div>
       ${inline && part.media ? part.media : ''}
       ${part.below || ''}
-      ${heartRow(c.key)}
+      ${heartRow(c.key, postKey && canEdit(c))}
     </article>`;
   };
 
-  function heartRow(key) {
+  function heartRow(key, editable = false) {
     const who_ = hearts.get(key) || [];
     const on = who_.includes(me);
     const names = [...who_].sort((a, b) => (a === me) - (b === me)).map(u => (u === me ? 'You' : who(u)));
@@ -244,6 +260,7 @@ export async function render(root, postKey = null) {
         ${who_.length ? `<span class="hc">${who_.length}</span>` : ''}</button>
       ${names.length ? `<span class="fc-names">${esc(names.join(', '))}</span>` : ''}
       <span class="spacer"></span>
+      ${editable ? `<button type="button" class="btn-sm fc-edit" data-edit>${icon('edit')} Edit</button>` : ''}
       ${commentBtn(key)}
     </footer>`;
   }
@@ -405,6 +422,8 @@ export async function render(root, postKey = null) {
   function fitLead(img) {
     const tile = img.closest('.fc-ph');
     if (!tile) return;
+    const key = img.dataset.vimg || img.dataset.brewimg;
+    if (aspects.has(key)) tile.style.aspectRatio = aspects.get(key);
     const solo = tile.parentElement.classList.contains('n1');   // one photo, on its post: the whole photo
     const fit = () => {
       if (!img.naturalWidth || !img.naturalHeight) return;
@@ -412,6 +431,7 @@ export async function render(root, postKey = null) {
       // the stack shows each photo in its own shape, short of a panorama or a screenshot
       tile.style.aspectRatio = String(tile.classList.contains('fc-top') || solo
         ? Math.min(1.9, Math.max(0.56, r)) : Math.min(16 / 9, Math.max(0.75, r)));
+      if (key && tile.classList.contains('fc-top')) aspects.set(key, tile.style.aspectRatio);
     };
     img.addEventListener('load', fit);
     if (img.complete) fit();
@@ -446,5 +466,13 @@ export async function render(root, postKey = null) {
   }
 
   root.appendChild(view);
-  return { destroy() { io.disconnect(); } };
+  restoreScroll();
+  return {
+    destroy() {
+      io.disconnect();
+      /* Leaving for a post, a brew, a café, or a redraw after a sync: come
+         back to the same place. Switching tabs starts again at the top. */
+      savedY = /^#\/(beans|cafes|settings)\/?$/.test(location.hash) ? null : window.scrollY;
+    },
+  };
 }

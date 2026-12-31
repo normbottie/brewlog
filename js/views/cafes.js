@@ -1,7 +1,7 @@
 /* Cafes — map, list, star ratings. */
 
-import { listCafes, saveCafe, blankCafe, membersById, sharingMembers, isForeign, isWishlist, saveVisit, blankVisit } from '../store.js';
-import { h, esc, icon, stars, empty, sheet, toast, bindStars, ownerBadge, memberColor } from '../ui.js';
+import { listCafes, saveCafe, blankCafe, membersById, sharingMembers, isForeign, isWishlist, saveVisit, blankVisit, verdictOf } from '../store.js';
+import { h, esc, icon, empty, sheet, toast, ownerBadge, memberColor, verdictPicker, bindVerdict, verdictTag, VERDICT_WORDS } from '../ui.js';
 import { nearbyCafes, searchPlacesByName, locate, formatDistance, distanceMeters, addressAt, googleDetails } from '../places.js';
 import { clusterLayer } from '../cluster.js';
 import { photoPicker, bindPhotoDate } from './visit-sheet.js';
@@ -150,7 +150,7 @@ export async function render(root) {
           <div class="nm">${esc(c.name || 'Untitled')}</div>
           <div class="addr">${esc(c.address || 'No address')}</div>
           <div style="margin-top:5px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-            ${isWishlist(c) ? '<span class="chip chip-want">Not visited yet</span>' : stars(c.rating)}
+            ${isWishlist(c) ? '<span class="chip chip-want">Not visited yet</span>' : verdictTag(verdictOf(c))}
             ${foreign ? ownerBadge(owner) : ''}
           </div>
         </div>
@@ -432,7 +432,8 @@ export async function render(root) {
       head.textContent = c.name || 'Untitled';
       popup.setHeaderContent(head);
       popup.setContent(`<div class="map-popup">
-        <span class="stars">${'★'.repeat(c.rating)}${'☆'.repeat(5 - c.rating)}</span><br>
+        ${isWishlist(c) ? '<span class="who">Want to go</span><br>'
+          : verdictOf(c) ? `${verdictTag(verdictOf(c))}<br>` : ''}
         ${who ? `<span class="who">rated by ${esc(who)}</span><br>` : ''}
         <a href="#/cafe/${esc(c.id)}">Open</a></div>`);
       popup.open({ map, anchor: m });
@@ -601,7 +602,7 @@ function showNearbySheet(found, cafes, onDone, opts = {}) {
           <div class="nm">${esc(c.name)}</div>
           <div class="addr">${esc(c.address || c.tags?.['addr:street'] || 'No address on file')}</div>
           ${googleLine(c)}
-          ${mine ? `<div style="margin-top:5px">${stars(mine.rating)}</div>` : ''}
+          ${mine && verdictOf(mine) ? `<div style="margin-top:5px">${verdictTag(verdictOf(mine))}</div>` : ''}
         </div>
         <div style="flex:0 0 auto;text-align:right">
           ${Number.isFinite(c.distance) ? `<div class="chip chip-muted">${esc(formatDistance(c.distance))}</div>` : ''}
@@ -656,7 +657,7 @@ export function addCafeSheet(seed, cafes, onDone, { back, near = null } = {}) {
   /* From a Google result: remember what Google said, so a later refresh can
      tell whether the address is still Google's or one you typed. */
   const googleAddress = cafe.place_id ? (cafe.address || '') : null;
-  let rating = 0;
+  let verdict = null;
 
   return sheet('Add a café', (close) => {
     const node = h(`<div>
@@ -703,8 +704,8 @@ export function addCafeSheet(seed, cafes, onDone, { back, near = null } = {}) {
           <div class="hint" data-datehint>Add photos and the date fills in from when they were taken.</div>
         </div>
         <div class="field">
-          <label>Rating</label>
-          <div data-stars>${stars(0, { size: 'lg', interactive: true })}</div>
+          <label>How was it?</label>
+          ${verdictPicker(null)}
         </div>
         <div class="field">
           <label>Photos</label>
@@ -720,15 +721,11 @@ export function addCafeSheet(seed, cafes, onDone, { back, near = null } = {}) {
       <button class="btn-primary btn-block" data-save>Save cafe</button>
     </div>`);
 
-    const starBox = node.querySelector('[data-stars]');
-    bindStars(starBox, v => {
-      rating = rating === v ? 0 : v;
-      starBox.innerHTML = stars(rating, { size: 'lg', interactive: true });
-    });
+    bindVerdict(node.querySelector('[data-verdict]'), () => verdict, v => { verdict = v; });
 
     /* Rating something you have not been to makes no sense, so the toggle
-       hides the stars rather than leaving them there to be misread. */
-    /* The first visit is logged right here, like "Log a visit": date, stars,
+       hides the rating rather than leaving them there to be misread. */
+    /* The first visit is logged right here, like "Log a visit": date, a thumb,
        photos and a note. Want to go has no visit, so those go away and the
        note becomes the café's own (why you want to go). */
     const wantEl = node.querySelector('[data-want]');
@@ -865,7 +862,8 @@ export function addCafeSheet(seed, cafes, onDone, { back, near = null } = {}) {
       const note = notesEl.value;
       const visitedOn = node.querySelector('[data-date]').value || localDay();
       cafe.notes = wantEl.checked ? note : (cafe.notes || '');
-      cafe.rating = wantEl.checked ? 0 : rating;
+      cafe.rating = 0;   // thumbs replace stars
+      cafe.verdict = wantEl.checked ? null : verdict;
       if (cafe.place_id) {
         cafe.geo_at = new Date().toISOString();          // when Google's coordinates were fetched
         cafe.google_address = cafe.address === googleAddress ? googleAddress : '';
@@ -874,7 +872,7 @@ export function addCafeSheet(seed, cafes, onDone, { back, near = null } = {}) {
       cafe.visited_on = wantEl.checked ? '' : visitedOn;
       if (!cafe.name) { toast('Give the café a name'); return; }
       if (existingTarget && !wantEl.checked) {
-        await saveVisit({ ...blankVisit(existingTarget.id), visited_on: visitedOn, rating: cafe.rating, notes: note }, addedPhotos);
+        await saveVisit({ ...blankVisit(existingTarget.id), visited_on: visitedOn, verdict: cafe.verdict, notes: note }, addedPhotos);
         close();
         toast(`Visit logged at ${existingTarget.name}`);
         onDone && onDone();
@@ -884,7 +882,7 @@ export function addCafeSheet(seed, cafes, onDone, { back, near = null } = {}) {
       await saveCafe(cafe);
       // rating it here is its first visit
       if (!wantEl.checked) {
-        await saveVisit({ ...blankVisit(cafe.id), visited_on: visitedOn, rating: cafe.rating, notes: note }, addedPhotos);
+        await saveVisit({ ...blankVisit(cafe.id), visited_on: visitedOn, verdict: cafe.verdict, notes: note }, addedPhotos);
       }
       cafes.unshift(cafe);
       close();

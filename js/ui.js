@@ -63,6 +63,49 @@ export function stars(value, { size = '', interactive = false } = {}) {
   return out + '</span>';
 }
 
+/* The rotation goes on an inner <g>, not on the <svg> itself: a transform on
+   the root element moves the whole box in its parent's coordinates, which
+   just carried the thumbs-down out of view. */
+export function thumbIcon(dirn, size = 11, color = '#E4C79A') {
+  // "Fine" is a tilde: a sideways thumb read as a gesture, not a middle.
+  if (dirn === 'neutral') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none"
+      stroke="${color}" stroke-width="2.2" stroke-linecap="round">
+      <path d="M4 14C6 9.5 9.5 9.5 12 12s6 2.5 8-2"/></svg>`;
+  }
+  const rot = dirn === 'down' ? ' transform="rotate(180 12 12)"' : '';
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none"
+    stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <g${rot}>
+      <path d="M6.8 10.6h-2A1.8 1.8 0 0 0 3 12.4v6a1.8 1.8 0 0 0 1.8 1.8h2Z"/>
+      <path d="M6.8 10.6 11 3.4a1.8 1.8 0 0 1 3.3 1v4h4.3a2.2 2.2 0 0 1 2.15 2.65l-1.25 5.9
+               a2.2 2.2 0 0 1-2.15 1.75H6.8Z"/>
+    </g></svg>`;
+}
+
+/* Thumbs, the one rating scale across the app: brews, café visits, cafés. */
+export const VERDICT_WORDS = { up: 'Good one', neutral: 'Fine', down: 'Not great' };
+
+/** The three-button picker; tapping the chosen one again clears it. */
+export function verdictPicker(value) {
+  return `<div class="verdict" data-verdict>${['up', 'neutral', 'down'].map(v =>
+    `<button type="button" data-v="${v}" aria-pressed="${value === v}">
+      ${thumbIcon(v, 21, 'currentColor')} ${VERDICT_WORDS[v]}</button>`).join('')}</div>`;
+}
+export function bindVerdict(el, get, set) {
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-v]');
+    if (!b) return;
+    set(get() === b.dataset.v ? null : b.dataset.v);
+    el.querySelectorAll('[data-v]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.v === get())));
+  });
+}
+/** A small read-only thumb with its word ("Good one"), or '' for none. */
+export function verdictTag(v, { words = true, size = 14 } = {}) {
+  if (!VERDICT_WORDS[v]) return '';
+  return `<span class="verdict-tag ${v}" aria-label="${VERDICT_WORDS[v]}">${thumbIcon(v, size, 'currentColor')}${words ? ` ${VERDICT_WORDS[v]}` : ''}</span>`;
+}
+
 /** Wire a star group rendered with interactive:true. */
 export function bindStars(el, onChange) {
   el.addEventListener('click', (e) => {

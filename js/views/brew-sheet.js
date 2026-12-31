@@ -12,7 +12,7 @@ import {
   blankBrew, saveBrew, setBrewImage, brewImageURL, removeBrew, listBrews,
   AXES, AXIS_LABELS, ratedOf,
 } from '../store.js';
-import { h, esc, icon, sheet, toast, confirmSheet, bindRange } from '../ui.js';
+import { h, esc, icon, sheet, toast, confirmSheet, bindRange, thumbIcon } from '../ui.js';
 import { radarSVG, tastingGuide } from '../radar.js';
 import { brewVariants } from '../imaging.js';
 
@@ -30,25 +30,7 @@ function methodChoices(lastMethod) {
 // an axis nobody has scored reads as a dash, not as a zero
 const fmtR = (v) => Number.isFinite(v) ? v.toFixed(1) : '—';
 
-/* The rotation goes on an inner <g>, not on the <svg> itself: a transform on
-   the root element moves the whole box in its parent's coordinates, which
-   just carried the thumbs-down out of view. */
-export function thumbIcon(dirn, size = 11, color = '#E4C79A') {
-  // "Fine" is a tilde: a sideways thumb read as a gesture, not a middle.
-  if (dirn === 'neutral') {
-    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none"
-      stroke="${color}" stroke-width="2.2" stroke-linecap="round">
-      <path d="M4 14C6 9.5 9.5 9.5 12 12s6 2.5 8-2"/></svg>`;
-  }
-  const rot = dirn === 'down' ? ' transform="rotate(180 12 12)"' : '';
-  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none"
-    stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-    <g${rot}>
-      <path d="M6.8 10.6h-2A1.8 1.8 0 0 0 3 12.4v6a1.8 1.8 0 0 0 1.8 1.8h2Z"/>
-      <path d="M6.8 10.6 11 3.4a1.8 1.8 0 0 1 3.3 1v4h4.3a2.2 2.2 0 0 1 2.15 2.65l-1.25 5.9
-               a2.2 2.2 0 0 1-2.15 1.75H6.8Z"/>
-    </g></svg>`;
-}
+export { thumbIcon } from '../ui.js';
 
 /**
  * @param {object} bean   the bag this brew belongs to

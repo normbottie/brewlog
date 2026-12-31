@@ -144,6 +144,29 @@ export function migrateVisits() {
   return n;
 }
 
+/* Cafés and visits moved from stars to thumbs, like brews. Once, give every
+   one rated with stars the matching thumb (4–5 up, 3 fine, 1–2 down); the
+   stars stay, so nothing is lost. */
+export const starsToVerdict = (n) => (n >= 4 ? 'up' : n === 3 ? 'neutral' : n > 0 ? 'down' : null);
+export function migrateVerdicts() {
+  if (db.prepare(`select 1 from meta where k = 'migrated:verdicts'`).get()) return 0;
+  let n = 0;
+  tx(() => {
+    const put = db.prepare(`update rows set data = ?, updated_at = ? where tbl = ? and id = ?`);
+    for (const r of db.prepare(`select tbl, id, data from rows where tbl in ('cafes', 'visits')`).all()) {
+      const d = JSON.parse(r.data);
+      if (d.verdict !== undefined && d.verdict !== null) continue;
+      const verdict = starsToVerdict(Number(d.rating) || 0);
+      if (!verdict) continue;
+      const at = stamp();
+      put.run(JSON.stringify({ ...d, verdict, updated_at: at }), at, r.tbl, r.id);
+      n++;
+    }
+    db.prepare(`insert into meta (k, v) values ('migrated:verdicts', ?)`).run(stamp());
+  });
+  return n;
+}
+
 /* --------------------------------------------------------------- users -- */
 
 function profileOut(p) {
@@ -1104,6 +1127,8 @@ export const server = http.createServer(async (req, res) => {
 if (process.argv[1] && import.meta.url.endsWith(path.basename(process.argv[1]))) {
   const moved = migrateVisits();
   if (moved) console.log(`[api] gave ${moved} cafés their first visit row`);
+  const thumbed = migrateVerdicts();
+  if (thumbed) console.log(`[api] gave ${thumbed} cafés and visits a thumb for their stars`);
   server.listen(PORT, () => {
     console.log(`[api] listening on :${PORT}, data in ${DATA_DIR}, Access ${accessConfigured ? 'on' : 'NOT CONFIGURED (all requests refused)'}`);
   });

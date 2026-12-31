@@ -1600,11 +1600,15 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 /* Reddit-style card: name line, title, note, rating down the left; photos on the right. */
 .fc-row { display: flex; gap: 14px; align-items: flex-start; }
 .fc-main { flex: 1 1 auto; min-width: 0; }
-.fc-main .fc-head { align-items: center; gap: 7px; }
-.fc-who { font-size: 13px; font-weight: 650; color: var(--text-dim, #d8cfc6); }
-.fc-main .fc-ago { margin-top: 0; }
-.fc-edit { margin-left: auto; padding: 5px 12px; font-size: 13px; min-height: 0; }
-.fc-main > .fc-line { margin-top: 7px; font-size: 16.5px; line-height: 1.32; color: var(--text, #f4ece4); }
+.fc-main .fc-line { font-size: 15.5px; line-height: 1.35; }
+/* line two: when, then how it went */
+.fc-sub2 { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 6px; font-size: 13px; color: var(--text-faint); }
+.fc-sub2 .fc-dot { opacity: .7; }
+.fc-sub2 .verdict-tag { font-size: 13px; }
+.fc-sub2 .fc-mix { gap: 9px; }
+.fc-want { color: var(--tan-bright); font-weight: 600; }
+.fc-edit { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; }
+.fc-edit svg { width: 15px; height: 15px; }
 .fc-main .fc-meta { flex-wrap: wrap; row-gap: 4px; }
 .fc-main .fc-bag { flex: 1 1 100%; white-space: normal; }
 .fc-media { flex: 0 0 auto; padding: 3px 12px 8px 0; }
@@ -1728,3 +1732,12 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 .add-cafe-btn { margin-bottom: 14px; }
 .add-cafe-btn svg { width: 19px; height: 19px; margin-right: 6px; vertical-align: -3px; }
 .feed-order { margin-bottom: 14px; }
+
+/* Thumbs as a read-only rating (cafés, visits) */
+.verdict-tag { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 600; color: var(--tan-bright); }
+.verdict-tag.neutral, .verdict-tag.down { color: var(--text-muted); }
+.map-popup .verdict-tag { color: #7A6450; }
+.cafe-verdict { display: flex; align-items: center; justify-content: center; gap: 14px; }
+.cafe-verdict .verdict-tag { font-size: 16px; }
+.verdict-mix { display: inline-flex; gap: 10px; font-size: 13px; color: var(--text-muted); }
+.verdict-mix span { display: inline-flex; align-items: center; gap: 4px; }

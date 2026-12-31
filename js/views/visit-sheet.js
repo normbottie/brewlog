@@ -1,17 +1,17 @@
-/* Log or edit one visit to a café: the day, stars, a note and up to six
+/* Log or edit one visit to a café: the day, a thumb, a note and up to six
    photos. Photos are prepared like cup photos (a 320 square thumbnail that
    every device syncs, a 1280 full size fetched when opened). */
 
 import {
-  blankVisit, saveVisit, removeVisit, visitPhotoURL, VISIT_PHOTOS_MAX,
+  blankVisit, saveVisit, removeVisit, visitPhotoURL, VISIT_PHOTOS_MAX, verdictOf,
 } from '../store.js';
-import { h, esc, icon, stars, bindStars, toast, confirmSheet, sheet } from '../ui.js';
+import { h, esc, icon, verdictPicker, bindVerdict, toast, confirmSheet, sheet } from '../ui.js';
 import { brewVariants, photoMeta } from '../imaging.js';
 
 export function visitSheet(cafe, existing, onDone) {
   const isNew = !existing;
   const visit = existing ? { ...existing, photos: (existing.photos || []).slice() } : blankVisit(cafe.id);
-  let rating = Number(visit.rating) || 0;
+  let verdict = verdictOf(visit);
   const added = [];        // { thumb, full, url } not stored yet
   const urls = [];
 
@@ -26,8 +26,8 @@ export function visitSheet(cafe, existing, onDone) {
         <div class="hint" data-datehint></div>
       </div>
       <div class="field">
-        <label>Rating</label>
-        <div data-stars>${stars(rating, { size: 'lg', interactive: true })}</div>
+        <label>How was it?</label>
+        ${verdictPicker(verdict)}
       </div>
       <div class="field">
         <label>Photos</label>
@@ -44,11 +44,7 @@ export function visitSheet(cafe, existing, onDone) {
       ${isNew ? '' : `<button class="btn btn-block btn-danger" data-del style="margin-top:10px">Delete visit</button>`}
     </div>`);
 
-    const starBox = node.querySelector('[data-stars]');
-    bindStars(starBox, v => {
-      rating = rating === v ? 0 : v;
-      starBox.innerHTML = stars(rating, { size: 'lg', interactive: true });
-    });
+    bindVerdict(node.querySelector('[data-verdict]'), () => verdict, v => { verdict = v; });
 
     bindPhotoDate(node, photoPicker, visit, added, urls, isNew);
 
@@ -64,7 +60,8 @@ export function visitSheet(cafe, existing, onDone) {
       const btn = e.currentTarget;
       visit.visited_on = node.querySelector('[data-date]').value;
       if (!visit.visited_on) { toast('Pick the day you went'); return; }
-      visit.rating = rating;
+      visit.verdict = verdict;
+      visit.rating = 0;   // thumbs replace stars
       visit.notes = node.querySelector('[data-notes]').value;
       btn.disabled = true;
       btn.innerHTML = '<span class="spinner"></span>Saving…';

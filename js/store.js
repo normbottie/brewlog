@@ -88,7 +88,13 @@ export function blankBean() {
    means exactly this, and inventing a column would break syncing for any
    project that hasn't run the newest schema.sql. Rating it, or dating a
    visit, graduates it off the list on its own. */
-export const isWishlist = (c) => !!c && !c.visited_on && !Number(c.rating);
+export const isWishlist = (c) => !!c && !c.visited_on && !Number(c.rating) && !c.verdict;
+
+/* Cafés and visits are rated with thumbs, like brews. Ones rated before that
+   carry stars: 4–5 read as a thumbs up, 3 as fine, 1–2 as a thumbs down. */
+const VERDICTS = new Set(['up', 'neutral', 'down']);
+export const starsToVerdict = (n) => (n >= 4 ? 'up' : n === 3 ? 'neutral' : n > 0 ? 'down' : null);
+export const verdictOf = (x) => (VERDICTS.has(x?.verdict) ? x.verdict : starsToVerdict(Number(x?.rating) || 0));
 
 export function blankCafe() {
   return {
@@ -98,6 +104,7 @@ export function blankCafe() {
     lat: null,
     lng: null,
     rating: 0,
+    verdict: null,
     notes: '',
     visited_on: localDay(),
     created_at: now(),
@@ -539,7 +546,7 @@ export async function brewImageURL(brew, size = 'thumb') {
 
 
 /* ---- café visits ------------------------------------------------------
- * A visit is its own row: when, stars, a note and up to six photos. The café
+ * A visit is its own row: when, a thumb, a note and up to six photos. The café
  * keeps `visited_on` and `rating` as a summary of its latest visit, written
  * here whenever a visit changes, so the lists, the map and older app
  * versions read them as before. A café with no visits is a Want to go. */
@@ -552,6 +559,7 @@ export function blankVisit(cafeId) {
     cafe_id: cafeId,
     visited_on: localDay(),
     rating: 0,
+    verdict: null,
     notes: '',
     photos: [],
     created_at: now(),
@@ -584,12 +592,17 @@ export async function allVisits() {
 async function summarizeCafe(cafeId) {
   const cafe = await getCafe(cafeId);
   if (!cafe || cafe.deleted || !canEdit(cafe)) return;
-  const [latest] = await listVisits(cafeId);
+  const visits = await listVisits(cafeId);
+  const [latest] = visits;
   const visited_on = latest?.visited_on || '';
   const rating = latest ? Number(latest.rating) || 0 : 0;
-  if (cafe.visited_on === visited_on && Number(cafe.rating || 0) === rating) return;
+  // the café's thumb leans the way its visits do, like a bag's brews
+  const avg = verdictAverage(visits.map(v => ({ verdict: verdictOf(v) })));
+  const verdict = avg ? verdictLean(avg.avg) : null;
+  if (cafe.visited_on === visited_on && Number(cafe.rating || 0) === rating && (cafe.verdict ?? null) === verdict) return;
   cafe.visited_on = visited_on;
   cafe.rating = rating;
+  cafe.verdict = verdict;
   await save('cafes', cafe);
 }
 
