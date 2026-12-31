@@ -1789,3 +1789,9 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
    alongside the transform the deck sets on each card. */
 .deck-hit:active { transform: none; }
 .deck-card:has(.deck-hit:active) { scale: .965; }
+
+/* One-time offer to turn on notifications, at the top of Drip */
+.push-ask { padding: 13px 14px; border-radius: var(--radius-md); margin-bottom: 12px; }
+.push-ask-t { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.4; }
+.push-ask-t svg { width: 18px; height: 18px; flex: 0 0 auto; margin-top: 1px; color: var(--tan-bright); }
+.push-ask-b { display: flex; gap: 8px; margin-top: 10px; }

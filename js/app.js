@@ -330,6 +330,32 @@ if ('serviceWorker' in navigator) {
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', () => setTimeout(reflowBar, 60));
   }
+
+  /* It also sticks part-way up the screen after scrolling. Once things are
+     still (scrolling stopped, finger up, a page drawn), check the bar sits on
+     the bottom edge and put it back if it doesn't. */
+  const offBottom = () => {
+    const tb = document.getElementById('tabbar');
+    if (!tb || tb.hidden || getComputedStyle(tb).visibility === 'hidden') return false;
+    const vh = window.visualViewport ? window.visualViewport.height + window.visualViewport.offsetTop : window.innerHeight;
+    // where its own `bottom` puts it (on the bottom edge on phones, floating above it on wider screens)
+    const want = vh - (parseFloat(getComputedStyle(tb).bottom) || 0);
+    return Math.abs(tb.getBoundingClientRect().bottom - want) > 6;
+  };
+  const repair = () => {
+    if (touching || !offBottom()) return;
+    const tb = document.getElementById('tabbar');
+    tb.style.display = 'none';
+    void tb.offsetHeight;            // drop it from layout and bring it back
+    tb.style.display = '';
+    if (offBottom()) { window.scrollBy(0, 1); window.scrollBy(0, -1); }
+  };
+  let still = null;
+  const soon = (ms = 160) => { clearTimeout(still); still = setTimeout(repair, ms); };
+  window.addEventListener('scroll', () => soon(), { passive: true });
+  document.addEventListener('touchend', () => soon(350), { passive: true });
+  window.visualViewport?.addEventListener('scroll', () => soon());
+  window.addEventListener('hashchange', () => soon(600));
 })();
 
 /* ---- pull to refresh ----------------------------------------------

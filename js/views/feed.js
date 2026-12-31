@@ -14,6 +14,7 @@ import { radarMini } from '../radar.js';
 import { shotSpark, shotChart } from './shot-chart.js';
 import { showVisitPhoto, visitSheet } from './visit-sheet.js';
 import { buildFeed, ago } from '../feed.js';
+import { pushState, enablePush, standalone } from '../push.js';
 
 const PAGE = 30;
 const LS_ORDER = 'brewlog.feed.order';
@@ -247,6 +248,28 @@ function bindDeck(deck) {
   deck.addEventListener('click', (e) => { if (swallow) { e.preventDefault(); e.stopPropagation(); } }, true);
 }
 
+/* Notifications are off until you turn them on in the Home Screen app, and
+   that lives deep in Settings: offer it once, here, where hearts happen. */
+const LS_PUSH_ASK = 'brewlog.pushAsk.dismissed';
+async function offerPush(slot) {
+  if (!slot || !standalone()) return;
+  try { if (localStorage.getItem(LS_PUSH_ASK)) return; } catch { return; }
+  if (await pushState().catch(() => 'unsupported') !== 'off') return;
+  slot.innerHTML = `<div class="glass push-ask">
+    <div class="push-ask-t">${icon('heart')}<span>Get a notification when someone hearts or comments on your posts.</span></div>
+    <div class="push-ask-b"><button type="button" class="btn-primary btn-sm" data-on>Turn on</button>
+      <button type="button" class="btn-sm" data-later>Not now</button></div></div>`;
+  const done = () => { try { localStorage.setItem(LS_PUSH_ASK, '1'); } catch {} slot.innerHTML = ''; };
+  slot.querySelector('[data-later]').onclick = () => { done(); toast('You can turn them on in Settings later'); };
+  slot.querySelector('[data-on]').onclick = async () => {
+    try {
+      const st = await enablePush();
+      done();
+      toast(st === 'on' ? 'Notifications on' : st === 'denied' ? 'Notifications are blocked in iPhone Settings' : 'Notifications not turned on');
+    } catch (err) { toast(`Couldn’t turn them on: ${err.message}`); }
+  };
+}
+
 let savedY = null;               // where the feed was scrolled when you left it
 const aspects = new Map();       // photo -> its shape, so tiles don't jump as they load
 function restoreScroll() {
@@ -294,9 +317,11 @@ export async function render(root, postKey = null) {
         <button data-o="posted" aria-pressed="${state.order === 'posted'}">Newest posts</button>
         <button data-o="happened" aria-pressed="${state.order === 'happened'}">When it happened</button>
       </div>
+      <div data-pushask></div>
       <div data-list></div>
     </div>
   </div>`);
+  if (!postKey) offerPush(view.querySelector('[data-pushask]'));
   const list = view.querySelector('[data-list]');
   view.querySelector('[data-back]')?.addEventListener('click', () => goBack('#/feed'));
   view.querySelector('[data-order]')?.addEventListener('click', (e) => {
