@@ -257,8 +257,12 @@ async function reloadForUpdate() {
         setTimeout(done, 8000);
       });
     }
-  } catch { /* offline or no service worker: a plain reload still helps */ }
-  location.reload();
+  } catch { /* offline or no service worker: a fresh load still helps */ }
+  /* Load the page afresh from the server rather than reload(): in the
+     installed iPhone app a reload while the new version takes over sometimes
+     came back as a blank screen. The ?fresh= goes past the offline copy for
+     the page itself and is tidied away once the app starts. */
+  location.replace(`${location.pathname}?fresh=${Date.now().toString(36)}${location.hash}`);
 }
 
 if ('serviceWorker' in navigator) {

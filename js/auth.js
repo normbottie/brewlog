@@ -85,7 +85,8 @@ export async function signOut() {
 
 /** Old magic-link callbacks no longer exist; tidy the address bar if one lingers. */
 export async function captureSession() {
-  if (new URLSearchParams(location.search).has('signin')) {
+  const q = new URLSearchParams(location.search);
+  if (q.has('signin') || q.has('fresh')) {   // ?fresh= is the update pill's fresh load (app.js)
     history.replaceState(null, '', location.pathname + location.hash);
   }
   await refreshUser();

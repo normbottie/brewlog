@@ -1777,3 +1777,9 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 .deck-card img:not([src]) { visibility: hidden; }
 .deck-count { position: absolute; z-index: 50; left: 10px; bottom: 10px; pointer-events: none;
   font-size: 12px; font-weight: 650; color: #fff; background: rgba(12,9,7,.62); padding: 3px 9px; border-radius: 999px; }
+
+.fc-deck.mini { width: 112px; margin: 0; }
+.fc-deck.mini .deck-card { border-radius: 12px; box-shadow: 0 2px 9px rgba(0,0,0,.4); }
+.fc-deck.mini .deck-count { left: 6px; bottom: 6px; font-size: 11px; padding: 2px 7px; }
+.deck-hit { -webkit-user-drag: none; -webkit-touch-callout: none; }
+.fc-media { padding-right: 14px; }

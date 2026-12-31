@@ -103,18 +103,20 @@ function photoStack(items, forceOpen) {
     const [it] = items;
     return `<div class="fc-photos n1"><${it.tag} class="fc-ph" ${it.attr}>${it.img}</${it.tag}></div>`;
   }
-  if (forceOpen) {
-    // on the post: a deck to swipe through, like a photo stack in Messages
-    return `<div class="fc-deck" data-deck>
-      ${items.map((it, k) => `<div class="deck-card" data-k="${k}"><${it.tag} class="deck-hit" ${it.attr}>${it.img}</${it.tag}></div>`).join('')}
-      <div class="deck-count" aria-live="polite">1 / ${items.length}</div>
-    </div>`;
+  // on the post: a deck to swipe through, like a photo stack in Messages
+  if (forceOpen) return deckHTML(items, false);
+  const [top] = items;
+  if (items.length === 1) {
+    return `<div class="fc-stack"><${top.tag} class="fc-ph fc-top" ${top.attr}>${top.img}</${top.tag}></div>`;
   }
-  const [top, ...rest] = items;
-  return `<div class="fc-stack${rest.length ? ' many' : ''}">
-    ${rest.slice(0, 2).reverse().map((it, i, arr) => `<span class="fc-under u${arr.length - i}" aria-hidden="true">${it.img}</span>`).join('')}
-    <${top.tag} class="fc-ph fc-top" ${top.attr}>${top.img}</${top.tag}>
-    ${rest.length ? `<span class="fc-count">${items.length} photos</span>` : ''}
+  // several: a small deck you can swipe through right in the feed
+  return deckHTML(items, true);
+}
+
+function deckHTML(items, mini) {
+  return `<div class="fc-deck${mini ? ' mini' : ''}" data-deck>
+    ${items.map((it, k) => `<div class="deck-card" data-k="${k}"><${it.tag} class="deck-hit" draggable="false" ${it.attr}>${it.img}</${it.tag}></div>`).join('')}
+    <div class="deck-count" aria-live="polite">1 / ${items.length}</div>
   </div>`;
 }
 
@@ -170,6 +172,9 @@ function body(card, forceOpen = false) {
 /* Swipe the top photo away and it goes to the back of the deck; swipe the
    other way to bring the last one back. A tap opens the photo as before. */
 function bindDeck(deck) {
+  if (deck.dataset.bound) return;
+  deck.dataset.bound = '1';
+  const mini = deck.classList.contains('mini');
   const cards = [...deck.querySelectorAll('.deck-card')];
   const n = cards.length;
   const count = deck.querySelector('.deck-count');
@@ -180,14 +185,22 @@ function bindDeck(deck) {
       c.style.transition = animate ? 'transform .28s var(--ease, ease), opacity .28s' : 'none';
       c.style.zIndex = String(n - rel);
       c.style.opacity = rel > 2 ? '0' : '1';
-      c.style.transform = rel === 0 ? '' : `translateX(${rel === 1 ? 14 : 26}px) rotate(${rel === 1 ? 4 : 8}deg) scale(${rel === 1 ? 0.96 : 0.92})`;
+      const [dx1, dx2] = mini ? [6, 11] : [14, 26];
+      c.style.transform = rel === 0 ? '' : `translateX(${rel === 1 ? dx1 : dx2}px) rotate(${rel === 1 ? 4 : 8}deg) scale(${rel === 1 ? 0.96 : 0.92})`;
       c.setAttribute('aria-hidden', String(rel !== 0));
     });
     count.textContent = `${top + 1} / ${n}`;
   };
   // the deck takes the first photo's shape
   const first = cards[0].querySelector('img');
-  const shape = () => { if (first.naturalWidth) deck.style.aspectRatio = String(Math.min(1.5, Math.max(0.75, first.naturalWidth / first.naturalHeight))); };
+  const [lo, hi] = mini ? [0.56, 1.9] : [0.75, 1.5];
+  const key = `deck:${mini}:${first.dataset.vimg || first.dataset.brewimg}`;
+  if (aspects.has(key)) deck.style.aspectRatio = aspects.get(key);   // no jump when you come back
+  const shape = () => {
+    if (!first.naturalWidth) return;
+    deck.style.aspectRatio = String(Math.min(hi, Math.max(lo, first.naturalWidth / first.naturalHeight)));
+    aspects.set(key, deck.style.aspectRatio);
+  };
   first.addEventListener('load', shape); shape();
   place(false);
 
@@ -195,6 +208,8 @@ function bindDeck(deck) {
   deck.addEventListener('pointerdown', (e) => {
     x0 = e.clientX; y0 = e.clientY; dx = 0; dragging = false;
   });
+  // a mouse drag would otherwise start dragging the link or image itself
+  deck.addEventListener('dragstart', (e) => e.preventDefault());
   deck.addEventListener('pointermove', (e) => {
     if (x0 === null) return;
     dx = e.clientX - x0;
@@ -486,7 +501,6 @@ export async function render(root, postKey = null) {
     list.addEventListener('click', onListClick);
     list.innerHTML = cardHTML(card);
     loadImages(list.firstElementChild, card);
-    list.querySelectorAll('[data-deck]').forEach(bindDeck);
     list.appendChild(section);
     paintThread();
     grow();
@@ -528,6 +542,7 @@ export async function render(root, postKey = null) {
 
   function loadImages(node, card) {
     if (!card) return;
+    node.querySelectorAll('[data-deck]').forEach(bindDeck);
     node.querySelectorAll('.fc-photos img, .fc-stack .fc-top img').forEach(fitLead);
     if (card.kind === 'brews') {
       /* Photo tiles show the thumbnail at once and then the full photo:

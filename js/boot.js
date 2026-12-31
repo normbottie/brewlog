@@ -4,8 +4,17 @@
   var errs = [];
   addEventListener('error', function (e) { errs.push((e.message || 'Error') + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : '')); }, true);
   addEventListener('unhandledrejection', function (e) { errs.push(String(e.reason && e.reason.message || e.reason)); });
-  setTimeout(function () {
-    if (window.__brewlogReady) return;
+  // stuck: the app never said it started, or it did and the page is still empty
+  function stuck() {
+    var app = document.getElementById('app');
+    return !window.__brewlogReady || (app && !app.children.length && !document.querySelector('.sheet-backdrop'));
+  }
+  function check(again) {
+    if (!stuck() || document.getElementById('boot-stuck')) { if (again) setTimeout(function () { check(false); }, 7000); return; }
+    show();
+  }
+  setTimeout(function () { check(true); }, 8000);
+  function show() {
     var d = document.createElement('div');
     d.id = 'boot-stuck';
     d.innerHTML = '<h2>Brewlog didn\u2019t start</h2><p>Try again first. If it keeps happening, Reset reloads the app\u2019s files (your entries stay).</p>'
@@ -13,7 +22,7 @@
     d.querySelector('pre').textContent = errs.slice(-3).join('\n') || 'No error was reported.';
     d.addEventListener('click', function (e) {
       var a = e.target.getAttribute && e.target.getAttribute('data-a');
-      if (a === 'again') location.reload();
+      if (a === 'again') location.replace(location.pathname + '?fresh=' + Date.now().toString(36) + location.hash);
       if (a === 'reset') {
         Promise.all([
           navigator.serviceWorker ? navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }) : null,
@@ -22,5 +31,5 @@
       }
     });
     document.body.appendChild(d);
-  }, 8000);
+  }
 })();
