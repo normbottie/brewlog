@@ -6,7 +6,7 @@
    the cache swapped over, so a page never loads half old, half new modules.
    If anything changed, open pages are told and offer a reload. */
 
-const VERSION = 'brewlog-v46';
+const VERSION = 'brewlog-v47';
 const SHELL = `${VERSION}-shell`;
 
 const SHELL_FILES = [
@@ -15,6 +15,7 @@ const SHELL_FILES = [
   './manifest.json',
   './css/styles.css',
   './js/app.js',
+  './js/boot.js',
   './js/idb.js',
   './js/search.js',
   './js/store.js',

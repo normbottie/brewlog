@@ -11,7 +11,7 @@ import { userId } from '../auth.js';
 import { h, esc, icon, ownerBadge, empty, goBack, toast, confirmSheet, verdictTag } from '../ui.js';
 import { thumbIcon, brewSheet } from './brew-sheet.js';
 import { radarMini } from '../radar.js';
-import { shotGauge } from './shot-chart.js';
+import { shotSpark, shotChart } from './shot-chart.js';
 import { showVisitPhoto, visitSheet } from './visit-sheet.js';
 import { buildFeed, ago } from '../feed.js';
 
@@ -83,12 +83,15 @@ function dayLabel(d, now = new Date()) {
     : { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-/* A shot with no photo shows the machine's pressure gauge for its latest pull. */
+/* A shot with no photo shows its graph from the machine: small in the list,
+   the full graph on the post. */
 const brewMs = (b) => Date.parse(b.created_at) || 0;
 function gaugeFor(brews, forceOpen) {
-  const b = [...brews].sort((x, y) => brewMs(y) - brewMs(x)).find(x => x.shot?.peak_bar != null && Number.isFinite(Number(x.shot.peak_bar)));
+  const b = [...brews].sort((x, y) => brewMs(y) - brewMs(x)).find(x => Array.isArray(x.shot?.t) && x.shot.t.length > 1);
   if (!b) return '';
-  return `<a href="#/brew/${esc(b.id)}" class="fc-gauge${forceOpen ? ' big' : ''}">${shotGauge(b.shot)}</a>`;
+  return forceOpen
+    ? `<a href="#/brew/${esc(b.id)}" class="glass fc-shotchart">${shotChart(b.shot)}</a>`
+    : `<a href="#/brew/${esc(b.id)}" class="fc-spark">${shotSpark(b.shot)}</a>`;
 }
 
 /* Photos: in the list, a small stack on the right of the card in each photo's
@@ -96,9 +99,16 @@ function gaugeFor(brews, forceOpen) {
    post itself, all of them in a row underneath. */
 function photoStack(items, forceOpen) {
   if (!items.length) return '';
+  if (forceOpen && items.length === 1) {
+    const [it] = items;
+    return `<div class="fc-photos n1"><${it.tag} class="fc-ph" ${it.attr}>${it.img}</${it.tag}></div>`;
+  }
   if (forceOpen) {
-    return `<div class="fc-photos n${Math.min(items.length, 4)}">${items.map(it =>
-      `<${it.tag} class="fc-ph" ${it.attr}>${it.img}</${it.tag}>`).join('')}</div>`;
+    // on the post: a deck to swipe through, like a photo stack in Messages
+    return `<div class="fc-deck" data-deck>
+      ${items.map((it, k) => `<div class="deck-card" data-k="${k}"><${it.tag} class="deck-hit" ${it.attr}>${it.img}</${it.tag}></div>`).join('')}
+      <div class="deck-count" aria-live="polite">1 / ${items.length}</div>
+    </div>`;
   }
   const [top, ...rest] = items;
   return `<div class="fc-stack${rest.length ? ' many' : ''}">
@@ -155,6 +165,71 @@ function body(card, forceOpen = false) {
     };
   }
   return { rating: '<span class="fc-want">Want to go</span>', text: card.cafe.address ? `<div class="fc-sub">${esc(card.cafe.address)}</div>` : '' };
+}
+
+/* Swipe the top photo away and it goes to the back of the deck; swipe the
+   other way to bring the last one back. A tap opens the photo as before. */
+function bindDeck(deck) {
+  const cards = [...deck.querySelectorAll('.deck-card')];
+  const n = cards.length;
+  const count = deck.querySelector('.deck-count');
+  let top = 0;
+  const place = (animate = true) => {
+    cards.forEach((c, k) => {
+      const rel = (k - top + n) % n;
+      c.style.transition = animate ? 'transform .28s var(--ease, ease), opacity .28s' : 'none';
+      c.style.zIndex = String(n - rel);
+      c.style.opacity = rel > 2 ? '0' : '1';
+      c.style.transform = rel === 0 ? '' : `translateX(${rel === 1 ? 14 : 26}px) rotate(${rel === 1 ? 4 : 8}deg) scale(${rel === 1 ? 0.96 : 0.92})`;
+      c.setAttribute('aria-hidden', String(rel !== 0));
+    });
+    count.textContent = `${top + 1} / ${n}`;
+  };
+  // the deck takes the first photo's shape
+  const first = cards[0].querySelector('img');
+  const shape = () => { if (first.naturalWidth) deck.style.aspectRatio = String(Math.min(1.5, Math.max(0.75, first.naturalWidth / first.naturalHeight))); };
+  first.addEventListener('load', shape); shape();
+  place(false);
+
+  let x0 = null, y0 = 0, dx = 0, dragging = false, swallow = false;
+  deck.addEventListener('pointerdown', (e) => {
+    x0 = e.clientX; y0 = e.clientY; dx = 0; dragging = false;
+  });
+  deck.addEventListener('pointermove', (e) => {
+    if (x0 === null) return;
+    dx = e.clientX - x0;
+    if (!dragging && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(e.clientY - y0)) {
+      dragging = true; deck.setPointerCapture?.(e.pointerId);
+    }
+    if (!dragging) return;
+    const c = cards[top];
+    c.style.transition = 'none';
+    c.style.transform = `translateX(${dx}px) rotate(${dx / 18}deg)`;
+  });
+  const end = () => {
+    if (x0 === null) return;
+    x0 = null;
+    if (!dragging) return;
+    swallow = true; setTimeout(() => { swallow = false; }, 0);
+    if (Math.abs(dx) < 60) { place(); return; }
+    if (dx < 0) {                        // away to the left: on to the next, this one to the back
+      const c = cards[top];
+      c.style.transition = 'transform .2s ease-in';
+      c.style.transform = `translateX(${-deck.offsetWidth * 1.1}px) rotate(-14deg)`;
+      setTimeout(() => { top = (top + 1) % n; place(); }, 190);
+    } else {                             // to the right: the last one comes back on top
+      top = (top - 1 + n) % n;
+      const c = cards[top];
+      c.style.transition = 'none';
+      c.style.zIndex = String(n + 1);
+      c.style.transform = `translateX(${deck.offsetWidth * 1.1}px) rotate(14deg)`;
+      requestAnimationFrame(() => requestAnimationFrame(() => place()));
+    }
+  };
+  deck.addEventListener('pointerup', end);
+  deck.addEventListener('pointercancel', () => { x0 = null; dragging = false; place(); });
+  // a swipe isn't a tap: don't open the photo at the end of one
+  deck.addEventListener('click', (e) => { if (swallow) { e.preventDefault(); e.stopPropagation(); } }, true);
 }
 
 let savedY = null;               // where the feed was scrolled when you left it
@@ -411,6 +486,7 @@ export async function render(root, postKey = null) {
     list.addEventListener('click', onListClick);
     list.innerHTML = cardHTML(card);
     loadImages(list.firstElementChild, card);
+    list.querySelectorAll('[data-deck]').forEach(bindDeck);
     list.appendChild(section);
     paintThread();
     grow();

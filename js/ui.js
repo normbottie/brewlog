@@ -252,6 +252,11 @@ function unlockPage() {
   window.scrollTo(0, y);
 }
 
+/* A sheet belongs to the page it was opened on: leaving the page (Back, a
+   link, a tab) closes it rather than leaving it over the next one. */
+const openCloses = new Set();
+addEventListener('hashchange', () => { [...openCloses].forEach(c => c()); });
+
 export function sheet(title, render) {
   const backdrop = h(`<div class="sheet-backdrop"><div class="sheet">
     <div class="grabber" role="button" tabindex="0" aria-label="Close"></div>
@@ -266,6 +271,7 @@ export function sheet(title, render) {
   const close = () => {
     if (closed) return;
     closed = true;
+    openCloses.delete(close);
     ro?.disconnect();
     // unpin right away (not after the fade), so a sheet that closes and then
     // navigates doesn't have the old scroll position applied to the new page
@@ -327,6 +333,7 @@ export function sheet(title, render) {
   backdrop.querySelector('[data-close]').addEventListener('click', close);
   const onKey = (e) => { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onKey); } };
   document.addEventListener('keydown', onKey);
+  openCloses.add(close);
   lockPage();
   openSheets++;
   document.body.appendChild(backdrop);

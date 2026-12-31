@@ -74,39 +74,40 @@ export function shotChart(shot) {
   <div class="sc-key"><span class="sc-p">━ pressure (bar)</span><span class="sc-w">┅ weight (g, 0–${wMax})</span></div>`;
 }
 
-/* A pressure gauge for a shot with no photo: a 0–15 bar dial like the one on
-   the machine, the 8–10 bar espresso range marked by a thicker band (not by
-   colour alone), the needle at the shot's peak, and the time underneath. */
-export function shotGauge(shot) {
-  if (shot?.peak_bar == null) return '';
-  const peak = Number(shot.peak_bar);
-  if (!Number.isFinite(peak)) return '';
-  const MAX = 15, C = 60, R = 46;
-  const ang = (v) => (-225 + (Math.min(Math.max(v, 0), MAX) / MAX) * 270) * Math.PI / 180;
-  const pt = (v, r) => [C + r * Math.cos(ang(v)), C + r * Math.sin(ang(v))];
-  const arc = (a, b, r) => {
-    const [x1, y1] = pt(a, r), [x2, y2] = pt(b, r);
-    return `M${x1.toFixed(1)} ${y1.toFixed(1)}A${r} ${r} 0 ${(b - a) / MAX * 270 > 180 ? 1 : 0} 1 ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+/* A small graph of a shot for the feed, where a photo would go: pressure
+   (solid, with a soft fill) and weight (dashed) over time, peak and time
+   written underneath so it reads without the axes. */
+export function shotSpark(shot) {
+  const t = shot?.t;
+  if (!Array.isArray(t) || t.length < 2) return '';
+  const W = 120, H = 92, P = 6;
+  const tMax = Math.max(1, ...t.filter(Number.isFinite), shot.seconds || 0);
+  const p = Array.isArray(shot.p) ? shot.p : [], w = Array.isArray(shot.w) ? shot.w : [];
+  const pMax = Math.max(10, ...p.filter(Number.isFinite));
+  const wMax = Math.max(1, ...w.filter(Number.isFinite), shot.yield_g || 0);
+  const x = (s) => P + (s / tMax) * (W - 2 * P);
+  const line = (vals, max) => {
+    let d = '', pen = false;
+    vals.forEach((v, i) => {
+      if (!Number.isFinite(v) || !Number.isFinite(t[i])) { pen = false; return; }
+      d += `${pen ? 'L' : 'M'}${x(t[i]).toFixed(1)} ${(H - P - (v / max) * (H - 2 * P)).toFixed(1)}`;
+      pen = true;
+    });
+    return d;
   };
-  const ticks = [];
-  for (let v = 0; v <= MAX; v++) {
-    const major = v % 5 === 0;
-    const [x1, y1] = pt(v, R), [x2, y2] = pt(v, R - (major ? 8 : 4));
-    ticks.push(`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" class="sg-tick${major ? ' major' : ''}"/>`);
-    // 5 and 10 only: 0 and 15 sit low, where the reading goes
-    if (major && v > 0 && v < MAX) { const [tx, ty] = pt(v, R - 16); ticks.push(`<text x="${tx.toFixed(1)}" y="${(ty + 3.5).toFixed(1)}" class="sg-num">${v}</text>`); }
-  }
-  const [nx, ny] = pt(peak, R - 6);
-  const secs = Number(shot.seconds);
-  return `<svg class="shot-gauge" viewBox="0 0 120 120" role="img"
-      aria-label="${esc(`Peak ${peak.toFixed(1)} bar${Number.isFinite(secs) ? `, ${Math.round(secs)} seconds` : ''}`)}">
-    <circle cx="${C}" cy="${C}" r="57" class="sg-face"/>
-    <path d="${arc(0, MAX, R)}" class="sg-arc"/>
-    <path d="${arc(8, 10, R - 1.5)}" class="sg-zone"/>
-    ${ticks.join('')}
-    <line x1="${C}" y1="${C}" x2="${nx.toFixed(1)}" y2="${ny.toFixed(1)}" class="sg-needle"/>
-    <circle cx="${C}" cy="${C}" r="4.5" class="sg-hub"/>
-    <text x="${C}" y="${C + 25}" class="sg-val">${peak.toFixed(1)}<tspan class="sg-unit"> bar</tspan></text>
-    ${Number.isFinite(secs) ? `<text x="${C}" y="${C + 37}" class="sg-sub">${Math.round(secs)} s</text>` : ''}
-  </svg>`;
+  const pd = line(p, pMax), wd = line(w, wMax);
+  const fill = pd ? `${pd}L${x(t[t.length - 1]).toFixed(1)} ${H - P}L${x(t[0]).toFixed(1)} ${H - P}Z` : '';
+  const peak = Number(shot.peak_bar ?? Math.max(...p.filter(Number.isFinite)));
+  const secs = Number(shot.seconds ?? tMax);
+  const words = [Number.isFinite(peak) ? `${peak.toFixed(1)} bar` : '', Number.isFinite(secs) ? `${Math.round(secs)} s` : '',
+    Number.isFinite(Number(shot.yield_g)) && shot.yield_g != null ? `${Number(shot.yield_g).toFixed(0)} g` : ''].filter(Boolean).join(' · ');
+  return `<div class="shot-spark">
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(`Shot graph: ${words}`)}">
+      <line x1="${P}" x2="${W - P}" y1="${H - P}" y2="${H - P}" class="ss-base"/>
+      ${fill ? `<path d="${fill}" class="ss-fill"/>` : ''}
+      ${wd ? `<path d="${wd}" class="ss-w"/>` : ''}
+      ${pd ? `<path d="${pd}" class="ss-p"/>` : ''}
+    </svg>
+    <div class="ss-words">${esc(words)}</div>
+  </div>`;
 }

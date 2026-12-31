@@ -100,6 +100,7 @@ async function doRoute() {
     app.innerHTML = '';
     window.scrollTo(0, 0);
     Lock.render(app);
+    window.__brewlogReady = true;
     return;
   }
 
@@ -113,6 +114,7 @@ async function doRoute() {
     app.innerHTML = '';
     window.scrollTo(0, 0);
     Onboard.render(app);
+    window.__brewlogReady = true;
     return;
   }
 
@@ -126,6 +128,7 @@ async function doRoute() {
     app.innerHTML = '';
     window.scrollTo(0, 0);
     Onboard.renderPending(app);
+    window.__brewlogReady = true;
     return;
   }
 
@@ -150,8 +153,10 @@ async function doRoute() {
   try {
     const result = await match.view.render(app, ...match.args);
     current = result || null;
+    window.__brewlogReady = true;   // the start-up watchdog in index.html stands down
   } catch (err) {
     console.error(err);
+    window.__brewlogReady = true;
     app.innerHTML = `<div class="view"><div class="empty glass card-pad">
       <h3>Something went wrong</h3><p>${esc(err.message || err)}</p></div></div>`;
   }

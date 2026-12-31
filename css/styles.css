@@ -1742,23 +1742,38 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 .verdict-mix { display: inline-flex; gap: 10px; font-size: 13px; color: var(--text-muted); }
 .verdict-mix span { display: inline-flex; align-items: center; gap: 4px; }
 
-/* Pressure gauge, for a shot with no photo */
-.fc-gauge { display: block; width: 112px; text-decoration: none; }
-.fc-gauge.big { width: 200px; margin: 12px auto 0; }
-.shot-gauge { display: block; width: 100%; height: auto; }
-.sg-face { fill: rgba(255,255,255,.05); stroke: rgba(255,240,220,.16); stroke-width: 1.2; }
-.sg-arc { fill: none; stroke: rgba(255,240,220,.22); stroke-width: 1.4; }
-.sg-zone { fill: none; stroke: var(--tan-bright); stroke-width: 4.5; stroke-linecap: round; opacity: .75; }
-.sg-tick { stroke: rgba(255,240,220,.4); stroke-width: 1; }
-.sg-tick.major { stroke: rgba(255,240,220,.75); stroke-width: 1.6; }
-.sg-num { fill: var(--text-faint); font-size: 8.5px; text-anchor: middle; }
-.sg-needle { stroke: var(--tan-bright); stroke-width: 2.4; stroke-linecap: round; }
-.sg-hub { fill: var(--tan-bright); }
-.sg-val { fill: var(--text); font-size: 13px; font-weight: 700; text-anchor: middle; }
-.sg-unit { fill: var(--text-faint); font-size: 8.5px; font-weight: 500; }
-.sg-sub { fill: var(--text-faint); font-size: 8.5px; text-anchor: middle; }
+/* A shot's graph where a photo would go */
+.fc-spark { display: block; width: 116px; text-decoration: none; }
+.shot-spark { border-radius: 12px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,240,220,.12); padding: 6px 4px 7px; }
+.shot-spark svg { display: block; width: 100%; height: auto; }
+.ss-base { stroke: rgba(255,240,220,.22); stroke-width: 1; }
+.ss-fill { fill: rgba(228,199,154,.14); }
+.ss-p { fill: none; stroke: var(--tan-bright); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.ss-w { fill: none; stroke: rgba(255,240,220,.6); stroke-width: 1.4; stroke-dasharray: 3 2.5; }
+.ss-words { margin-top: 4px; text-align: center; font-size: 11.5px; color: var(--text-muted); }
+.fc-shotchart { display: block; margin-top: 12px; padding: 12px; text-decoration: none; color: inherit; }
 /* a bag's post: its photo on the right, or its initial until it has one */
 .fc-stack .fc-bagpic, .fc-bagpic { aspect-ratio: 1 / 1; display: grid !important; place-items: center; text-decoration: none;
   background: linear-gradient(163deg, var(--tan-bright), #A98A62) !important; }
 .fc-bagpic img { position: absolute; inset: 0; }
 .fc-initial { font-size: 34px; font-weight: 700; color: #1B1410; }
+
+/* Shown by index.html when the app hasn't started after a few seconds */
+#boot-stuck { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; justify-content: center;
+  gap: 12px; padding: 32px 24px; background: #120e0b; color: #efe6dc; }
+#boot-stuck h2 { margin: 0; font-size: 22px; }
+#boot-stuck p { margin: 0; color: #bfb2a4; line-height: 1.5; }
+#boot-stuck pre { white-space: pre-wrap; font-size: 12px; color: #bfb2a4; background: rgba(255,255,255,.05); padding: 10px; border-radius: 10px; margin: 0; }
+#boot-stuck button { padding: 14px; border-radius: 14px; font-size: 16px; font-weight: 600; border: 1px solid rgba(255,240,220,.3);
+  background: rgba(255,255,255,.07); color: #efe6dc; }
+#boot-stuck button[data-a="again"] { background: linear-gradient(163deg, #E4C79A, #A98A62); color: #1B1410; border: 0; }
+
+/* A post's photos as a deck you swipe through */
+.fc-deck { position: relative; width: 78%; aspect-ratio: 3 / 4; margin: 14px 0 6px; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.deck-card { position: absolute; inset: 0; border-radius: 16px; overflow: hidden; background: #2a221c;
+  box-shadow: 0 3px 14px rgba(0,0,0,.45); transform-origin: 30% 100%; }
+.deck-hit { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: none; }
+.deck-card img { display: block; width: 100%; height: 100%; object-fit: cover; -webkit-user-drag: none; pointer-events: none; }
+.deck-card img:not([src]) { visibility: hidden; }
+.deck-count { position: absolute; z-index: 50; left: 10px; bottom: 10px; pointer-events: none;
+  font-size: 12px; font-weight: 650; color: #fff; background: rgba(12,9,7,.62); padding: 3px 9px; border-radius: 999px; }

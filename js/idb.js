@@ -5,8 +5,25 @@ const DB_VERSION = 4;   // 2 adds `brews`, 3 `visits` and `hearts`, 4 `comments`
 
 let _db = null;
 
+/* Safari (the installed iPhone app especially) sometimes never answers the
+   first open after a reload, which left a blank screen. Nudge it the way the
+   known workaround does, and ask again if it stays silent. */
+let _opening = null;
 export function openDB() {
   if (_db) return Promise.resolve(_db);
+  if (_opening) return _opening;
+  _opening = (async () => {
+    for (let attempt = 0; ; attempt++) {
+      try { await Promise.race([indexedDB.databases?.(), new Promise(r => setTimeout(r, 300))]); } catch {}
+      const db = await Promise.race([openOnce(), new Promise(r => setTimeout(() => r(null), 2500))]);
+      if (db) return (_db = db);
+      if (attempt >= 3) throw new Error('The on-device database did not open');
+    }
+  })().finally(() => { _opening = null; });
+  return _opening;
+}
+
+function openOnce() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = (e) => {
@@ -46,7 +63,8 @@ export function openDB() {
       }
       void e;
     };
-    req.onsuccess = () => { _db = req.result; resolve(_db); };
+    // a late answer to an attempt we gave up on: keep one connection only
+    req.onsuccess = () => { if (_db && _db !== req.result) req.result.close(); else resolve(req.result); };
     req.onerror = () => reject(req.error);
   });
 }
