@@ -1813,8 +1813,8 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
    Beats the docked bottom bar of the installed app. */
 body.side-bar #tabbar {
   left: auto; right: calc((var(--safe-right) - 72px) / 2);
-  top: 50%; bottom: auto;
-  transform: translateY(-38%);
+  top: auto; bottom: calc(var(--safe-bottom) + 28px);   /* low, where a thumb is */
+  transform: none;
   width: 72px; max-width: none;
   flex-direction: column;
   gap: 6px;
