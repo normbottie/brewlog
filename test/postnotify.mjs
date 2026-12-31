@@ -68,13 +68,22 @@ test('opting in per device, and the wording of each kind of post', async () => {
   assert.equal(pushLog[0].data.body, 'Norm wants to go to Later Place');
 
   const t = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+  const photo = { image_url: 'brews/x.jpg', thumb_url: 'brews/x-t.jpg' };
   await norm('POST', '/rest/v1/brews', [
     { id: 'r1', bean_id: 'b1', method: 'Espresso', created_at: t(2) },
-    { id: 'r2', bean_id: 'b1', method: 'Espresso', created_at: t(1) },
-    { id: 'r3', bean_id: 'b1', method: 'V60', created_at: t(40) }]);
-  assert.deepEqual((await sentTo('brews', 'r1')).sort(), [M, Q].sort(), 'brews are posts like any other');
+    { id: 'r2', bean_id: 'b1', method: 'Espresso', created_at: t(1.5), verdict: 'up' },
+    { id: 'r3', bean_id: 'b1', method: 'V60', created_at: t(40), verdict: 'up', ...photo }]);
+  assert.deepEqual(await sentTo('brews', 'r1'), [], 'no photo, no thumb: no news');
+  assert.deepEqual(await sentTo('brews', 'r2'), [], 'a thumb but no photo: no news');
+  await norm('POST', '/rest/v1/brews', [{ id: 'r1', ...photo }]);
+  assert.deepEqual(await sentTo('brews', 'r1'), [], 'a photo but no thumb: no news');
+  await norm('POST', '/rest/v1/brews', [{ id: 'r1', verdict: 'neutral' }]);
+  assert.deepEqual((await sentTo('brews', 'r1')).sort(), [M, Q].sort(), 'photo and thumb: news, once it has both');
   assert.equal(pushLog[0].data.body, 'Norm pulled a shot of Kenya AA');
-  assert.deepEqual(await sentTo('brews', 'r2'), [], 'a second shot joins the first post');
+  assert.equal(pushLog[0].data.url, '#/post/brews%3Ar1');
+  await norm('POST', '/rest/v1/brews', [{ id: 'r2', ...photo }]);
+  assert.deepEqual(await sentTo('brews', 'r2'), [], 'a second shot in the same post: already news');
+  assert.deepEqual(await sentTo('brews', 'r1'), [], 'and never twice');
   assert.deepEqual(await sentTo('brews', 'r3'), [], 'an old brew arriving late is not news');
 
   // one ping per poster every 3 hours

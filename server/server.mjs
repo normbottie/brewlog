@@ -377,7 +377,8 @@ function upsertRows(me, table, body) {
     }
   }
   if (POST_TABLES[table]) {
-    for (const { row, existing } of plan) if (!existing && !row.deleted) queuePost(table, row.id);
+    // a brew can get its photo or rating later, so its edits count too
+    for (const { row, existing } of plan) if ((!existing || table === 'brews') && !row.deleted) queuePost(table, row.id);
   }
 }
 
@@ -548,16 +549,26 @@ export function postNews(table, id, now = Date.now()) {
   }
   if (table === 'brews') {
     if (d.notes === LEGACY_NOTE) return null;
+    // only a brew worth showing: it has a photo AND a thumb
+    if (!d.verdict || !(d.image_url || d.thumb_url)) return null;
     const bean = rowData('beans', d.bean_id);
     if (!bean || bean.d.deleted) return null;
-    // another brew of the same bag just before this one: this brew joins that post
-    const t = Date.parse(d.created_at);
-    const earlier = db.prepare(`select data from rows where tbl = 'brews' and user_id = ? and id != ?`).all(owner, id)
-      .some(x => { const b = JSON.parse(x.data); const bt = Date.parse(b.created_at);
-        return !b.deleted && b.bean_id === d.bean_id && bt <= t && t - bt <= STACK_GAP_MS; });
-    if (earlier) return null;
+    // the feed stacks brews of one bag less than 3 h apart into one post, keyed by its first brew
+    const mine = db.prepare(`select id, data from rows where tbl = 'brews' and user_id = ?`).all(owner)
+      .map(x => ({ id: x.id, b: JSON.parse(x.data) }))
+      .filter(x => !x.b.deleted && x.b.bean_id === d.bean_id)
+      .map(x => ({ id: x.id, t: Date.parse(x.b.created_at) }));
+    let start = { id, t: Date.parse(d.created_at) };
+    for (;;) {
+      const before = mine.filter(x => x.id !== start.id && x.t <= start.t && start.t - x.t <= STACK_GAP_MS)
+        .sort((x, y) => x.t - y.t)[0];
+      if (!before) break;
+      start = before;
+    }
+    const card = `brews:${start.id}`;
+    if (db.prepare('select 1 from meta where k = ?').get(`notified:${card}`)) return null;   // that post was already news
     const shot = ESPRESSO.test(d.method || '') || !!d.shot;
-    return { owner, card: `brews:${id}`, text: `${who} ${shot ? 'pulled a shot of' : 'brewed'} ${bean.d.name || 'a bag'}` };
+    return { owner, card, text: `${who} ${shot ? 'pulled a shot of' : 'brewed'} ${bean.d.name || 'a bag'}` };
   }
   return null;
 }
@@ -565,6 +576,7 @@ export function postNews(table, id, now = Date.now()) {
 export async function notifyPost(table, id, { fetchImpl, now = Date.now() } = {}) {
   const news = postNews(table, id, now);
   if (!news) return 0;
+  if (table === 'brews') db.prepare('insert or ignore into meta (k, v) values (?, ?)').run(`notified:${news.card}`, stamp());
   const only = 'posts = 1';   // brews too: every kind of post is treated the same
   const shared = sharers();
   const people = db.prepare(`select distinct user_id from push_subs where ${only} and user_id != ?`).all(news.owner);
