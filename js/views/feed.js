@@ -11,6 +11,7 @@ import { userId } from '../auth.js';
 import { h, esc, icon, ownerBadge, empty, goBack, toast, confirmSheet, verdictTag } from '../ui.js';
 import { thumbIcon, brewSheet } from './brew-sheet.js';
 import { radarMini } from '../radar.js';
+import { shotGauge } from './shot-chart.js';
 import { showVisitPhoto, visitSheet } from './visit-sheet.js';
 import { buildFeed, ago } from '../feed.js';
 
@@ -50,7 +51,7 @@ function headline(card, who) {
     if (card.espresso) return n === 1 ? `${say('pulled a shot of')} ${bag}` : `${say(`pulled ${n} shots of`)} ${bag}`;
     return n === 1 ? `${say('brewed')} ${bag}` : `${say(`brewed ${n} cups of`)} ${bag}`;
   }
-  if (card.kind === 'bean') return say('opened a new bag');
+  if (card.kind === 'bean') return `${say('opened a new bag of')} <a href="#/bean/${esc(card.bean.id)}">${esc(card.bean.name || 'beans')}</a>`;
   if (card.kind === 'visit') return `${say('went to')} <a href="#/cafe/${esc(card.cafe.id)}">${esc(card.cafe.name || 'a café')}</a>`;
   return `${say('wants to go to')} <a href="#/cafe/${esc(card.cafe.id)}">${esc(card.cafe.name || 'a café')}</a>`;
 }
@@ -80,6 +81,14 @@ function dayLabel(d, now = new Date()) {
   return d.toLocaleDateString(undefined, d.getFullYear() === now.getFullYear()
     ? { weekday: 'short', month: 'short', day: 'numeric' }
     : { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+/* A shot with no photo shows the machine's pressure gauge for its latest pull. */
+const brewMs = (b) => Date.parse(b.created_at) || 0;
+function gaugeFor(brews, forceOpen) {
+  const b = [...brews].sort((x, y) => brewMs(y) - brewMs(x)).find(x => x.shot?.peak_bar != null && Number.isFinite(Number(x.shot.peak_bar)));
+  if (!b) return '';
+  return `<a href="#/brew/${esc(b.id)}" class="fc-gauge${forceOpen ? ' big' : ''}">${shotGauge(b.shot)}</a>`;
 }
 
 /* Photos: in the list, a small stack on the right of the card in each photo's
@@ -119,17 +128,21 @@ function body(card, forceOpen = false) {
       </div>` : ''}
       ${one ? '' : `<button type="button" class="linky fc-toggle" data-toggle="${esc(card.key)}" aria-expanded="${open}">
           ${open ? 'Hide' : `Show ${count(brews.length, card.espresso ? 'shot' : 'cup', card.espresso ? 'shots' : 'cups')}`}</button>`}`,
-      media: photoStack(withPhoto.map(b => ({ tag: 'a', attr: `href="#/brew/${esc(b.id)}"`,
-        img: `<img data-brewimg="${esc(b.id)}" data-size="full" alt="">` })), forceOpen),
+      media: withPhoto.length ? photoStack(withPhoto.map(b => ({ tag: 'a', attr: `href="#/brew/${esc(b.id)}"`,
+        img: `<img data-brewimg="${esc(b.id)}" data-size="full" alt="">` })), forceOpen) : gaugeFor(brews, forceOpen),
       below: one ? '' : `<div class="fc-brews" ${open ? '' : 'hidden'}>${brews.map(brewRow).join('')}</div>`,
     };
   }
   if (card.kind === 'bean') {
     const b = card.bean;
-    return { text: `<a class="fc-bean" href="#/bean/${esc(b.id)}">
-      <span class="fc-bean-img"><img data-beanimg="${esc(b.id)}" alt="" hidden>${esc((b.name || '?').charAt(0).toUpperCase())}</span>
-      <span><span class="fc-title">${esc(b.name || 'Untitled')}</span>
-        <span class="fc-sub">${esc([b.roaster, b.origin, b.process].filter(Boolean).join(' · '))}</span></span></a>` };
+    const bits = [b.roaster, b.origin, b.process].filter(Boolean).map(esc).join(' · ');
+    // the bag's photo on the right like any post, or its initial until it has one
+    const pic = `<a href="#/bean/${esc(b.id)}" class="fc-ph fc-top fc-bagpic"><img data-beanimg="${esc(b.id)}" alt="" hidden>
+      <span class="fc-initial">${esc((b.name || '?').charAt(0).toUpperCase())}</span></a>`;
+    return {
+      text: bits ? `<div class="fc-sub">${bits}</div>` : '',
+      media: forceOpen ? `<div class="fc-photos n1">${pic.replace('fc-ph fc-top', 'fc-ph')}</div>` : `<div class="fc-stack">${pic}</div>`,
+    };
   }
   if (card.kind === 'visit') {
     const v = card.visit;
@@ -452,7 +465,12 @@ export async function render(root, postKey = null) {
       });
     } else if (card.kind === 'bean') {
       const img = node.querySelector('img[data-beanimg]');
-      beanImageURL(card.bean).then(url => { if (url && img) { img.src = url; img.hidden = false; } });
+      beanImageURL(card.bean).then(url => {
+        if (!url || !img) return;
+        img.onload = () => fitLead(img);
+        img.src = url; img.hidden = false;
+        img.nextElementSibling?.remove();   // the initial stood in until now
+      });
     } else if (card.kind === 'visit') {
       node.querySelectorAll('img[data-vimg]').forEach(async (img) => {
         const pid = img.dataset.vimg.split(':')[1];

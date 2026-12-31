@@ -1741,3 +1741,24 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 .cafe-verdict .verdict-tag { font-size: 16px; }
 .verdict-mix { display: inline-flex; gap: 10px; font-size: 13px; color: var(--text-muted); }
 .verdict-mix span { display: inline-flex; align-items: center; gap: 4px; }
+
+/* Pressure gauge, for a shot with no photo */
+.fc-gauge { display: block; width: 112px; text-decoration: none; }
+.fc-gauge.big { width: 200px; margin: 12px auto 0; }
+.shot-gauge { display: block; width: 100%; height: auto; }
+.sg-face { fill: rgba(255,255,255,.05); stroke: rgba(255,240,220,.16); stroke-width: 1.2; }
+.sg-arc { fill: none; stroke: rgba(255,240,220,.22); stroke-width: 1.4; }
+.sg-zone { fill: none; stroke: var(--tan-bright); stroke-width: 4.5; stroke-linecap: round; opacity: .75; }
+.sg-tick { stroke: rgba(255,240,220,.4); stroke-width: 1; }
+.sg-tick.major { stroke: rgba(255,240,220,.75); stroke-width: 1.6; }
+.sg-num { fill: var(--text-faint); font-size: 8.5px; text-anchor: middle; }
+.sg-needle { stroke: var(--tan-bright); stroke-width: 2.4; stroke-linecap: round; }
+.sg-hub { fill: var(--tan-bright); }
+.sg-val { fill: var(--text); font-size: 13px; font-weight: 700; text-anchor: middle; }
+.sg-unit { fill: var(--text-faint); font-size: 8.5px; font-weight: 500; }
+.sg-sub { fill: var(--text-faint); font-size: 8.5px; text-anchor: middle; }
+/* a bag's post: its photo on the right, or its initial until it has one */
+.fc-stack .fc-bagpic, .fc-bagpic { aspect-ratio: 1 / 1; display: grid !important; place-items: center; text-decoration: none;
+  background: linear-gradient(163deg, var(--tan-bright), #A98A62) !important; }
+.fc-bagpic img { position: absolute; inset: 0; }
+.fc-initial { font-size: 34px; font-weight: 700; color: #1B1410; }

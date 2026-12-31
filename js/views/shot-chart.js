@@ -73,3 +73,40 @@ export function shotChart(shot) {
   </svg>
   <div class="sc-key"><span class="sc-p">━ pressure (bar)</span><span class="sc-w">┅ weight (g, 0–${wMax})</span></div>`;
 }
+
+/* A pressure gauge for a shot with no photo: a 0–15 bar dial like the one on
+   the machine, the 8–10 bar espresso range marked by a thicker band (not by
+   colour alone), the needle at the shot's peak, and the time underneath. */
+export function shotGauge(shot) {
+  if (shot?.peak_bar == null) return '';
+  const peak = Number(shot.peak_bar);
+  if (!Number.isFinite(peak)) return '';
+  const MAX = 15, C = 60, R = 46;
+  const ang = (v) => (-225 + (Math.min(Math.max(v, 0), MAX) / MAX) * 270) * Math.PI / 180;
+  const pt = (v, r) => [C + r * Math.cos(ang(v)), C + r * Math.sin(ang(v))];
+  const arc = (a, b, r) => {
+    const [x1, y1] = pt(a, r), [x2, y2] = pt(b, r);
+    return `M${x1.toFixed(1)} ${y1.toFixed(1)}A${r} ${r} 0 ${(b - a) / MAX * 270 > 180 ? 1 : 0} 1 ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+  };
+  const ticks = [];
+  for (let v = 0; v <= MAX; v++) {
+    const major = v % 5 === 0;
+    const [x1, y1] = pt(v, R), [x2, y2] = pt(v, R - (major ? 8 : 4));
+    ticks.push(`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" class="sg-tick${major ? ' major' : ''}"/>`);
+    // 5 and 10 only: 0 and 15 sit low, where the reading goes
+    if (major && v > 0 && v < MAX) { const [tx, ty] = pt(v, R - 16); ticks.push(`<text x="${tx.toFixed(1)}" y="${(ty + 3.5).toFixed(1)}" class="sg-num">${v}</text>`); }
+  }
+  const [nx, ny] = pt(peak, R - 6);
+  const secs = Number(shot.seconds);
+  return `<svg class="shot-gauge" viewBox="0 0 120 120" role="img"
+      aria-label="${esc(`Peak ${peak.toFixed(1)} bar${Number.isFinite(secs) ? `, ${Math.round(secs)} seconds` : ''}`)}">
+    <circle cx="${C}" cy="${C}" r="57" class="sg-face"/>
+    <path d="${arc(0, MAX, R)}" class="sg-arc"/>
+    <path d="${arc(8, 10, R - 1.5)}" class="sg-zone"/>
+    ${ticks.join('')}
+    <line x1="${C}" y1="${C}" x2="${nx.toFixed(1)}" y2="${ny.toFixed(1)}" class="sg-needle"/>
+    <circle cx="${C}" cy="${C}" r="4.5" class="sg-hub"/>
+    <text x="${C}" y="${C + 25}" class="sg-val">${peak.toFixed(1)}<tspan class="sg-unit"> bar</tspan></text>
+    ${Number.isFinite(secs) ? `<text x="${C}" y="${C + 37}" class="sg-sub">${Math.round(secs)} s</text>` : ''}
+  </svg>`;
+}
