@@ -1784,3 +1784,8 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 .fc-deck.mini .deck-count { left: 6px; bottom: 6px; font-size: 11px; padding: 2px 7px; }
 .deck-hit { -webkit-user-drag: none; -webkit-touch-callout: none; }
 .fc-media { padding-right: 14px; }
+/* Pressing a photo in a deck shrinks the whole card, not the photo inside it
+   (which let the card's backing show round it like a border). `scale` works
+   alongside the transform the deck sets on each card. */
+.deck-hit:active { transform: none; }
+.deck-card:has(.deck-hit:active) { scale: .965; }

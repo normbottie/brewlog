@@ -182,7 +182,7 @@ function bindDeck(deck) {
   const place = (animate = true) => {
     cards.forEach((c, k) => {
       const rel = (k - top + n) % n;
-      c.style.transition = animate ? 'transform .28s var(--ease, ease), opacity .28s' : 'none';
+      c.style.transition = animate ? 'transform .28s var(--ease, ease), opacity .28s, scale .15s' : 'scale .15s';
       c.style.zIndex = String(n - rel);
       c.style.opacity = rel > 2 ? '0' : '1';
       const [dx1, dx2] = mini ? [6, 11] : [14, 26];
@@ -218,7 +218,7 @@ function bindDeck(deck) {
     }
     if (!dragging) return;
     const c = cards[top];
-    c.style.transition = 'none';
+    c.style.transition = 'scale .15s';
     c.style.transform = `translateX(${dx}px) rotate(${dx / 18}deg)`;
   });
   const end = () => {
