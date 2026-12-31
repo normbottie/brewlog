@@ -67,11 +67,12 @@ export function stars(value, { size = '', interactive = false } = {}) {
    the root element moves the whole box in its parent's coordinates, which
    just carried the thumbs-down out of view. */
 export function thumbIcon(dirn, size = 11, color = '#E4C79A') {
-  // "Fine" is a tilde: a sideways thumb read as a gesture, not a middle.
+  // "Fine" is a half-filled ring: literally halfway, and heavy enough to sit
+  // beside the thumbs. (A tilde said nothing; a dash read as a minus.)
   if (dirn === 'neutral') {
     return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none"
-      stroke="${color}" stroke-width="2.2" stroke-linecap="round">
-      <path d="M4 14C6 9.5 9.5 9.5 12 12s6 2.5 8-2"/></svg>`;
+      stroke="${color}" stroke-width="1.8" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="9"/><path d="M3 12a9 9 0 0 0 18 0Z" fill="${color}"/></svg>`;
   }
   const rot = dirn === 'down' ? ' transform="rotate(180 12 12)"' : '';
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none"
