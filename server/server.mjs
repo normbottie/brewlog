@@ -369,8 +369,12 @@ function upsertRows(me, table, body) {
   });
   if (table === 'hearts') {
     for (const { row, existing, owner } of plan) {
-      const fresh = !row.deleted && (!existing || existing.deleted);
-      if (fresh && row.card_owner !== owner) notifyHeart(owner, row).catch(err => console.error('[push]', err.message));
+      /* Only the first time this person likes this post: taking a like back
+         and giving it again (on any device) is not news, and tapping it on
+         and off shouldn't be a way to spam someone. */
+      const first = !existing && !row.deleted && !db.prepare(`select data from rows where tbl = 'hearts' and user_id = ? and id != ?`)
+        .all(owner, row.id).some(r => JSON.parse(r.data).card === row.card);
+      if (first && row.card_owner !== owner) notifyHeart(owner, row).catch(err => console.error('[push]', err.message));
     }
   }
   if (table === 'comments') {

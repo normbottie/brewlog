@@ -1,19 +1,12 @@
 /* The "want to visit" list, the overlapping pager arrows, and the
    background seam that appeared once you scrolled past one viewport. */
-import { chromium } from 'playwright';
+import { stack } from './lib/stack.mjs';
 
-const base = 'http://localhost:8899/index.html';
-const ME = '00000000-0000-4000-8000-000000000000';
-
-const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium' });
-const fails = [];
-const check = (name, ok, got) => {
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `  (got ${JSON.stringify(got)})`}`);
-  if (!ok) fails.push(name);
-};
+const t = await stack('visit');
+const { check } = t;
 
 const bean = (i, name) => ({
-  id: 'b' + i, user_id: ME, name, roaster: 'R', origin: 'Kenya', brew_method: 'Espresso',
+  id: 'vi-b' + i, name, roaster: 'R', origin: 'Kenya', brew_method: 'Espresso',
   flavor_notes: [], ratings: { aromatics: 3, acidity: 3, sweetness: 3, aftertaste: 3, body: 3 },
   overall: 4, notes: '', image_url: '', deleted: false,
   created_at: `2026-0${i}-01T00:00:00.000Z`, updated_at: '2026-01-01T00:00:00.000Z',
@@ -22,9 +15,9 @@ const bean = (i, name) => ({
 /* Visited ones carry a date and a rating; the wishlist has neither.
    Coordinates are fixed and well spread: random ones sometimes landed close
    enough to merge into a cluster, which made the pin assertions flaky. */
-const SPOTS = { c1: [40.7128, -74.0060], c2: [40.7600, -73.9800], c3: [40.6800, -74.0400] };
+const SPOTS = { 'vi-c1': [40.7128, -74.0060], 'vi-c2': [40.7600, -73.9800], 'vi-c3': [40.6800, -74.0400] };
 const cafe = (id, name, { rating = 4, visited_on = '2026-01-01' } = {}) => ({
-  id, user_id: ME, name, address: '1 Test St',
+  id, name, address: '1 Test St',
   lat: SPOTS[id][0], lng: SPOTS[id][1],
   rating, notes: '', visited_on, deleted: false,
   created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z',
@@ -33,42 +26,18 @@ const cafe = (id, name, { rating = 4, visited_on = '2026-01-01' } = {}) => ({
 const server = {
   beans: [bean(1, 'Alpha'), bean(2, 'Beta'), bean(3, 'Gamma')],
   cafes: [
-    cafe('c1', 'Been Here'),
-    cafe('c2', 'Want This', { rating: 0, visited_on: '' }),
-    cafe('c3', 'Want That', { rating: 0, visited_on: '' }),
+    cafe('vi-c1', 'Been Here'),
+    cafe('vi-c2', 'Want This', { rating: 0, visited_on: '' }),
+    cafe('vi-c3', 'Want That', { rating: 0, visited_on: '' }),
   ],
-  profiles: [{ user_id: ME, display_name: 'Norm', share_log: false, approved: true, is_admin: true,
-               created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z' }],
   writes: [],
 };
 
-async function open(hash, size = { width: 414, height: 896 }) {
-  const ctx = await browser.newContext({ viewport: size });
-  const page = await ctx.newPage();
-  page.on('pageerror', e => { console.log('pageerror:', e.message); fails.push('pageerror'); });
-  await page.addInitScript((me) => {
-    try {
-      localStorage.setItem('brewlog.auth.session', JSON.stringify({
-        access_token: 't', refresh_token: 'r', expires_at: Date.now() + 86400000,
-        user: { id: me, email: 'norm@example.com' },
-      }));
-    } catch {}
-  }, ME);
-  await page.route('**/basemaps.cartocdn.com/**', r => r.abort());
-  await page.route('**/*.supabase.co/**', async (route) => {
-    const req = route.request();
-    const url = new URL(req.url());
-    const json = (b, s = 200) => route.fulfill({ status: s, contentType: 'application/json', body: JSON.stringify(b) });
-    if (url.pathname.startsWith('/auth/v1/')) return json({ id: ME, email: 'norm@example.com' });
-    if (url.pathname.startsWith('/storage/v1/')) return json({ Key: 'ok' });
-    const table = url.pathname.replace('/rest/v1/', '');
-    if (req.method() === 'GET') return json(server[table] || []);
-    server.writes.push({ table, rows: JSON.parse(req.postData() || '[]') });
-    return json([], 201);
-  });
-  await page.goto(base + hash, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(3200);
-  return { ctx, page };
+await t.rows('norm', 'beans', server.beans);
+await t.rows('norm', 'cafes', server.cafes);
+const cafesNow = async () => (await t.api('norm', 'GET', '/rest/v1/cafes')).body || [];
+async function open(hash, viewport = { width: 414, height: 896 }) {
+  return t.device('norm', { hash, viewport, share: false });
 }
 
 /* ---- 1. the background no longer seams when you scroll -------------- */
@@ -108,56 +77,53 @@ check('the ambient layer still covers the viewport when scrolled',
 const bodyBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 check('body paints nothing over the ambient layer',
   /rgba\(0, 0, 0, 0\)|transparent/.test(bodyBg), bodyBg);
-await ctx.close();
 
 /* ---- 2. want-to-visit section --------------------------------------- */
 ({ ctx, page } = await open('#/cafes'));
 const sections = await page.$$eval('[data-list] .section', els => els.map(e => e.textContent.trim()));
-check('there is a Want to visit section', sections.some(t => /Want to visit/.test(t)), sections);
+check('there is a Want to go section', sections.some(t => /Want to go/.test(t)), sections);
 check('and a visited section', sections.some(t => /Visited/.test(t)), sections);
 check('the counts are right',
-  /Want to visit · 2/.test(sections.join('|')) && /Visited · 1/.test(sections.join('|')), sections);
+  /Want to go · 2/.test(sections.join('|')) && /Visited · 1/.test(sections.join('|')), sections);
 
 const order = await page.$$eval('[data-list] .cafe-row .nm', els => els.map(e => e.textContent.trim()));
 check('unvisited places come first', order[0].startsWith('Want') && order.at(-1) === 'Been Here', order);
 
-const wantRow = await page.$eval('[data-go="#/cafe/c2"]', e => e.textContent);
+const wantRow = await page.$eval('[data-go="#/cafe/vi-c2"]', e => e.textContent);
 check('an unvisited place shows no star rating', /Not visited yet/.test(wantRow), wantRow.trim());
-check('a visited place still shows stars',
-  await page.$eval('[data-go="#/cafe/c1"]', e => !!e.querySelector('.stars')), 'no stars');
+check('a visited place shows its verdict',
+  await page.$eval('[data-go="#/cafe/vi-c1"]', e => !!e.querySelector('.verdict-tag')), 'no verdict');
 
-const pins = await page.evaluate(() => ({
-  hollow: document.querySelectorAll('#map .pin.want').length,
-  solid: document.querySelectorAll('#map .pin:not(.want)').length,
-}));
-check('unvisited places get a hollow pin', pins.hollow >= 1, pins);
-await ctx.close();
+// (hollow pins for unvisited places are drawn on Google's map, which this stack can't load)
 
-/* ---- 3. marking one as visited moves it -------------------------- */
-server.writes = [];
-({ ctx, page } = await open('#/cafe/c2'));
+/* ---- 3. logging a visit moves it ---------------------------------- */
+({ ctx, page } = await open('#/cafe/vi-c2'));
 check('the detail screen says it has not been visited',
-  !!(await page.$('[data-visited]')), 'no button');
-await page.click('[data-visited]');
-await page.waitForTimeout(2500);
+  /Not visited yet/.test(await page.textContent('.view').catch(() => '')), 'no chip');
+await page.click('[data-log]');
+await page.waitForTimeout(900);
+await page.click('.sheet [data-save]');
+await page.waitForTimeout(3000);
+const saved = (await cafesNow()).find(r => r.id === 'vi-c2');
+check('a visit date is recorded on the café', !!saved?.visited_on, saved);
+const visits = ((await t.api('norm', 'GET', '/rest/v1/visits')).body || []).filter(v => v.cafe_id === 'vi-c2');
+check('as a visit of its own', visits.length === 1, visits);
 
-const saved = server.writes.flatMap(w => w.table === 'cafes' ? w.rows : []).find(r => r.id === 'c2');
-check('a visit date is recorded', !!saved?.visited_on, saved);
-await ctx.close();
-
-/* ---- 4. rating one also graduates it ------------------------------- */
-server.writes = [];
-({ ctx, page } = await open('#/cafe/c3'));
-await page.click('[data-stars] [data-star="4"]');
-await page.waitForTimeout(400);
-await page.click('[data-save]');
-await page.waitForTimeout(2500);
-const rated = server.writes.flatMap(w => w.table === 'cafes' ? w.rows : []).find(r => r.id === 'c3');
-check('rating it counts as having been', rated?.rating === 4 && !!rated?.visited_on, rated);
-await ctx.close();
+/* ---- 4. rating the visit rates the café ---------------------------- */
+({ ctx, page } = await open('#/cafe/vi-c3'));
+await page.click('[data-log]');
+await page.waitForTimeout(900);
+await page.click('.sheet [data-verdict] [data-v="up"]');
+await page.waitForTimeout(300);
+await page.click('.sheet [data-save]');
+await page.waitForTimeout(3000);
+const rated = (await cafesNow()).find(r => r.id === 'vi-c3');
+check('the café carries the visit’s thumbs up', rated?.verdict === 'up' || rated?.rating >= 4, rated);
+check('and counts as having been', !!rated?.visited_on, rated);
+check('the screen shows it', !!(await page.$('.cafe-verdict .verdict-tag.up')), 'no verdict shown');
 
 /* ---- 5. the pager arrows overlap the header ------------------------- */
-({ ctx, page } = await open('#/bean/b3'));
+({ ctx, page } = await open('#/bean/vi-b3'));
 check('the arrows are circles', await page.$eval('.pager-btn.prev', el => {
   const cs = getComputedStyle(el);
   return cs.borderRadius === '50%' && Math.abs(parseFloat(cs.width) - parseFloat(cs.height)) < 1;
@@ -185,8 +151,5 @@ await page.waitForTimeout(1500);
 check('the arrows still page through bags',
   (await page.$eval('.bean-head h2', e => e.textContent.trim())) === 'Beta',
   await page.$eval('.bean-head h2', e => e.textContent.trim()));
-await ctx.close();
 
-console.log(fails.length ? `\n${fails.length} FAILING` : '\nall good');
-await browser.close();
-process.exit(fails.length ? 1 : 0);
+await t.done();

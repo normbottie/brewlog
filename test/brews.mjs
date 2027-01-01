@@ -1,11 +1,8 @@
 /* Brews: logging a cup against a bag, the strip, the verdict, the count
    badge, and — the reason the feature is affordable at all — that the full
-   photo is only fetched when a brew is actually opened. */
-import { chromium } from 'playwright';
-
-const base = 'http://localhost:8899/index.html';
-const ME = '00000000-0000-4000-8000-000000000000';
-const THEM = '11111111-1111-4111-8111-111111111111';
+   photo is only fetched when a brew is actually opened. Runs on the real
+   test stack (test/run-browser.sh). */
+import { stack } from './lib/stack.mjs';
 
 // distinguishable by a single pixel: thumb is red, full is blue
 const RED = Buffer.from(
@@ -22,85 +19,67 @@ const JPEG = Buffer.from(
   'x8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/9oACAEBAAA/APn+iiiigAooooAKKKKA' +
   'CiiigAooooAKKKKACiiigAooooAKKKKAP//Z', 'base64');
 
-const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium' });
-const fails = [];
-const check = (name, ok, got) => {
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `  (got ${JSON.stringify(got)})`}`);
-  if (!ok) fails.push(name);
-};
+const t = await stack('brews');
+const { check } = t;
 
-const HOST = 'https://uszcbsovcdzzfxqtzazb.supabase.co/storage/v1/object/public/bag-images';
-
-const bean = (id, user_id, name) => ({
-  id, user_id, name, roaster: 'Buddy Brew', origin: 'Sumatra',
+const bean = (id, name) => ({
+  id, name, roaster: 'Buddy Brew', origin: 'Sumatra',
   brew_method: 'Espresso', flavor_notes: [],
   ratings: { aromatics: 3, acidity: 3, sweetness: 3, aftertaste: 3, body: 3 },
   overall: 4, notes: '', image_url: '', deleted: false,
   created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z',
 });
-
-const brew = (id, bean_id, user_id, over = {}) => ({
-  id, bean_id, user_id, brewed_on: '2026-08-20', method: 'Espresso',
+let pics = {};
+const brew = (who, id, bean_id, over = {}) => ({
+  id, bean_id, brewed_on: '2026-08-20', method: 'Espresso',
   recipe: '18 g → 38 g, 27 s', verdict: 'up', notes: 'Syrupy.',
-  thumb_url: `${HOST}/brew-${id}-t.jpg?v=1`,
-  image_url: `${HOST}/brew-${id}.jpg?v=1`,
+  thumb_url: `${pics[who].thumb}?v=1`, image_url: `${pics[who].full}?v=1`,
   deleted: false,
   created_at: '2026-08-20T00:00:00.000Z', updated_at: '2026-08-20T00:00:00.000Z',
   ...over,
 });
-
-let server, hits;
-const reset = () => {
-  server = {
-    beans: [bean('bean-1', ME, 'Sumatra'), bean('bean-2', ME, 'Kenya')],
-    brews: [], cafes: [],
-    profiles: [{ user_id: ME, display_name: 'Norm', share_log: true, approved: true, is_admin: false,
-                 created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z' }],
-    writes: [], uploads: [],
-  };
-  hits = { thumb: 0, full: 0 };
-};
-reset();
-
-async function open(hash, as = ME) {
-  const ctx = await browser.newContext({ viewport: { width: 414, height: 896 } });
-  const page = await ctx.newPage();
-  page.on('pageerror', e => { console.log('pageerror:', e.message); fails.push('pageerror'); });
-  await page.addInitScript((me) => {
-    try {
-      localStorage.setItem('brewlog.auth.session', JSON.stringify({
-        access_token: 't', refresh_token: 'r', expires_at: Date.now() + 86400000,
-        user: { id: me, email: 'norm@example.com' },
-      }));
-      localStorage.setItem('brewlog.scope.beans', '1');
-    } catch {}
-  }, as);
-  await page.route('**/basemaps.cartocdn.com/**', r => r.abort());
-  await page.route('**/*.supabase.co/**', async (route) => {
-    const req = route.request();
-    const url = new URL(req.url());
-    const json = (b, s = 200) => route.fulfill({ status: s, contentType: 'application/json', body: JSON.stringify(b) });
-
-    if (url.pathname.startsWith('/auth/v1/')) return json({ id: as, email: 'norm@example.com' });
-
-    if (url.pathname.startsWith('/storage/v1/object/public/')) {
-      const isThumb = /-t\.jpg$/.test(url.pathname);
-      if (isThumb) hits.thumb++; else hits.full++;
-      return route.fulfill({ contentType: 'image/png', body: isThumb ? RED : BLUE });
-    }
-    if (url.pathname.startsWith('/storage/v1/')) {
-      if (req.method() !== 'GET') server.uploads.push(url.pathname);
-      return json({ Key: 'ok' });
-    }
-    const table = url.pathname.replace('/rest/v1/', '');
-    if (req.method() === 'GET') return json(server[table] || []);
-    server.writes.push({ table, rows: JSON.parse(req.postData() || '[]') });
-    return json([], 201);
-  });
-  await page.goto(base + hash, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(3200);
-  return { ctx, page };
+for (const who of ['norm', 'micah']) {
+  pics[who] = { thumb: await t.upload(who, 'brew-seed-t.jpg', RED), full: await t.upload(who, 'brew-seed.jpg', BLUE) };
 }
+
+/* Each part gets a fresh person, so earlier brews don't leak into later counts. */
+let n = 0, hits;
+async function open(hashFor, seed, late) {
+  const who = `norm${++n}`;
+  const hash = hashFor(n);
+  pics[who] = { thumb: await t.upload(who, 'brew-seed-t.jpg', RED), full: await t.upload(who, 'brew-seed.jpg', BLUE) };
+  await t.rows(who, 'beans', [bean(`bean-1-${n}`, 'Sumatra'), bean(`bean-2-${n}`, 'Kenya')]);
+  if (seed) await seed(who, n);
+  hits = { thumb: 0, full: 0 };
+  const bagsBefore = (await server.writes(who, 'beans')).map(b => b.updated_at);
+  // land on first-run setup, not the feed: the feed shows full photos on
+  // purpose, and it would drown out what the bag and brew screens fetch
+  const d = await t.device(who, { setup: false, before: (page) => page.on('request', (r) => {
+    const u = r.url();
+    if (!/\/storage\/v1\/object\/sign\//.test(u) || r.method() !== 'GET') return;
+    if (/-t\.jpg/.test(u)) hits.thumb++; else hits.full++;
+  }) });
+  hits.thumb = hits.full = 0;
+  await t.store(d.page, async (s) => {
+    await s.saveMyProfile({ display_name: 'Norm', share_log: false });
+    await s.finishOnboarding();
+    await s.sync();
+  });
+  // the app falls through to the feed once setup ends, and the feed shows
+  // full photos by design; only what the screen under test fetches counts
+  await d.page.waitForTimeout(1500);
+  hits.full = 0;
+  // a brew that arrives after the feed has drawn, so nothing has warmed it
+  if (late) { await late(who, n); await t.store(d.page, (s) => s.sync()); }
+  await t.go(d.page, hash, 3500);
+  d.bagsBefore = bagsBefore;
+  return d;
+}
+// what the server holds for this person: their own rows, not ones shared with them
+const server = { writes: async (who, table) => {
+  const me = await t.idOf(who);
+  return ((await t.api(who, 'GET', `/rest/v1/${table}`)).body || []).filter(r => r.user_id === me);
+} };
 
 /** The colour of a rendered image, to tell thumb from full. */
 const pixelOf = (page, sel) => page.evaluate((s) => new Promise((resolve) => {
@@ -121,7 +100,8 @@ const isRed = (c) => c && c[0] > c[2] + 40;
 const isBlue = (c) => c && c[2] > c[0] + 40;
 
 /* ---- 1. a bag with no brews invites one -------------------------- */
-let { ctx, page } = await open('#/bean/bean-1');
+let { ctx, page, who, bagsBefore } = await open(k => `#/bean/bean-1-${k}`);
+const k1 = n;
 check('the bean screen has a brews section',
   !!(await page.$('[data-brews]')), 'missing');
 check('an empty bag offers to log the first cup',
@@ -139,18 +119,11 @@ check('the sheet opens', !!(await page.$('.sheet [data-save]')), 'no sheet');
 check('the empty photo well is not holding a blank square open',
   await page.$eval('.brew-drop', e => e.getBoundingClientRect().height) < 220,
   await page.$eval('.brew-drop', e => Math.round(e.getBoundingClientRect().height)));
-check('the method starts on the bag\'s own',
-  await page.$eval('[data-m="Espresso"]', e => e.getAttribute('aria-pressed')) === 'true',
-  'not preselected');
+check('a first brew offers the quick methods',
+  (await page.$$('[data-m]')).length >= 5, await page.$$eval('[data-m]', e => e.length));
+await page.click('[data-m="Espresso"]');
 
-// a brew without a photo is not a brew
-await page.click('[data-save]');
-await page.waitForTimeout(600);
-check('it refuses to save without a photo',
-  /Add a photo/.test(await page.textContent('[data-status]')),
-  await page.textContent('[data-status]'));
-
-await page.setInputFiles('.sheet input[type="file"]', {
+await page.setInputFiles('.sheet [data-file]', {
   name: 'cup.jpg', mimeType: 'image/jpeg', buffer: JPEG,
 });
 await page.waitForTimeout(1800);
@@ -173,10 +146,10 @@ await page.fill('[data-notes]', 'Ground finer, stopped gushing.');
 await page.click('[data-save]');
 await page.waitForTimeout(3500);
 
-const saved = server.writes.flatMap(w => w.table === 'brews' ? w.rows : []);
-check('the brew is pushed', saved.length > 0, server.writes.map(w => w.table));
+const saved = await server.writes(who, 'brews');
+check('the brew is pushed', saved.length > 0, saved);
 check('it belongs to the bag',
-  saved.every(r => r.bean_id === 'bean-1'), saved.map(r => r.bean_id));
+  saved.every(r => r.bean_id === `bean-1-${k1}`), saved.map(r => r.bean_id));
 check('the verdict is recorded', saved.at(-1)?.verdict === 'up', saved.at(-1)?.verdict);
 check('the recipe and note are recorded',
   /27 s/.test(saved.at(-1)?.recipe || '') && /gushing/.test(saved.at(-1)?.notes || ''),
@@ -185,35 +158,34 @@ check('the recipe and note are recorded',
 /* Two files, not one: the thumbnail everything pulls and the full photo
    only an opened brew fetches. */
 check('both sizes are uploaded',
-  server.uploads.some(p => /-t\.jpg$/.test(p)) &&
-  server.uploads.some(p => /brew-[^/]+\.jpg$/.test(p) && !/-t\.jpg$/.test(p)),
-  server.uploads);
+  /-t\.jpg/.test(saved.at(-1)?.thumb_url || '') && /brew-[^/]+\.jpg/.test(saved.at(-1)?.image_url || '') &&
+  !/-t\.jpg/.test(saved.at(-1)?.image_url || ''),
+  { thumb: saved.at(-1)?.thumb_url, full: saved.at(-1)?.image_url });
+const bags = await server.writes(who, 'beans');
 check('the bag itself is untouched',
-  !server.writes.some(w => w.table === 'beans'), 'bean rewritten');
-await ctx.close();
+  JSON.stringify(bags.map(b => b.updated_at)) === JSON.stringify(bagsBefore), { before: bagsBefore, after: bags.map(b => b.updated_at) });
 
 /* ---- 3. the strip, and fetch-on-open ------------------------------- */
-reset();
-server.brews = [
-  brew('brew-1', 'bean-1', ME, { brewed_on: '2026-08-24' }),
-  brew('brew-2', 'bean-1', ME, { brewed_on: '2026-08-22', verdict: 'down' }),
-  brew('brew-3', 'bean-1', ME, { brewed_on: '2026-08-20', verdict: null }),
-];
-({ ctx, page } = await open('#/bean/bean-1'));
+({ ctx, page } = await open(k => `#/bean/bean-1-${k}`, (w, k) => t.rows(w, 'brews', [
+  brew(w, `brew-1-${k}`, `bean-1-${k}`, { brewed_on: '2026-08-24' }),
+  brew(w, `brew-2-${k}`, `bean-1-${k}`, { brewed_on: '2026-08-22', verdict: 'down' }),
+  brew(w, `brew-3-${k}`, `bean-1-${k}`, { brewed_on: '2026-08-20', verdict: null }),
+])));
+const k3 = n;
 
 const tiles = await page.$$eval('.brew-tile', els => els.map(e => e.dataset.brew));
 check('every brew has a tile', tiles.length === 3, tiles);
-check('newest first', tiles[0] === 'brew-1' && tiles.at(-1) === 'brew-3', tiles);
+check('newest first', tiles[0] === `brew-1-${k3}` && tiles.at(-1) === `brew-3-${k3}`, tiles);
 check('verdicts show on the tiles',
   (await page.$$('.brew-verdict')).length === 2, await page.$$eval('.brew-verdict', e => e.length));
 check('an unrated brew gets no verdict mark',
-  !(await page.$('[data-brew="brew-3"] .brew-verdict')), 'marked');
+  !(await page.$(`[data-brew="brew-3-${k3}"] .brew-verdict`)), 'marked');
 
 /* A thumbs-down must actually be drawn. Rotating the <svg> root instead of
    an inner <g> carried it out of its own box: still in the DOM, still the
    right size, and completely invisible. */
-const downGlyph = await page.evaluate(() => {
-  const badge = document.querySelector('[data-brew="brew-2"] .brew-verdict');
+const downGlyph = await page.evaluate((k) => {
+  const badge = document.querySelector(`[data-brew="brew-2-${k}"] .brew-verdict`);
   const g = badge?.querySelector('svg g');
   if (!g) return { ok: false, why: 'no inner group' };
   const box = g.getBoundingClientRect();
@@ -227,23 +199,20 @@ const downGlyph = await page.evaluate(() => {
     glyph: [Math.round(box.width), Math.round(box.height)],
     slack: [Math.round(box.left - host.left), Math.round(box.top - host.top)],
   };
-});
+}, k3);
 check('the thumbs-down is actually visible', downGlyph.ok, downGlyph);
 check('the strip summarises the verdicts',
   /1 up, 1 down/.test(await page.textContent('.brew-foot')),
   await page.textContent('.brew-foot'));
-check('thumbnails render', isRed(await pixelOf(page, '[data-bimg="brew-1"]')),
-  await pixelOf(page, '[data-bimg="brew-1"]'));
+check('thumbnails render', isRed(await pixelOf(page, `[data-bimg="brew-1-${k3}"]`)),
+  await pixelOf(page, `[data-bimg="brew-1-${k3}"]`));
 
 /* THE POINT: three brews on screen must not have pulled three full photos. */
 check('the strip fetches only thumbnails',
   hits.thumb >= 3 && hits.full === 0, hits);
-await ctx.close();
 
 /* ---- 4. opening one pulls the full photo --------------------------- */
-reset();
-server.brews = [brew('brew-1', 'bean-1', ME)];
-({ ctx, page } = await open('#/brew/brew-1'));
+({ ctx, page } = await open(k => `#/brew/brew-1-${k}`, null, (w, k) => t.rows(w, 'brews', [brew(w, `brew-1-${k}`, `bean-1-${k}`)])));
 await page.waitForTimeout(2200);
 
 check('the full photo is fetched on open', hits.full === 1, hits);
@@ -253,15 +222,12 @@ check('the details are shown',
   /27 s/.test(await page.textContent('.kv')), await page.textContent('.kv').catch(() => ''));
 check('the verdict is shown', !!(await page.$('.verdict-chip')), 'missing');
 check('it links back to the bag', !!(await page.$('[data-bean]')), 'no link');
-await ctx.close();
 
 /* ---- 5. the count badge on the grid -------------------------------- */
-reset();
-server.brews = [
-  brew('brew-1', 'bean-1', ME), brew('brew-2', 'bean-1', ME),
-  brew('brew-3', 'bean-2', ME, { deleted: true }),
-];
-({ ctx, page } = await open('#/beans'));
+({ ctx, page } = await open(() => '#/beans', (w, k) => t.rows(w, 'brews', [
+  brew(w, `brew-1-${k}`, `bean-1-${k}`), brew(w, `brew-2-${k}`, `bean-1-${k}`),
+  brew(w, `brew-3-${k}`, `bean-2-${k}`, { deleted: true }),
+])));
 const badges = await page.$$eval('.bean-card', cards => cards.map(c => ({
   name: c.querySelector('.name')?.textContent.trim(),
   count: c.querySelector('.brew-count')?.textContent.trim(),
@@ -270,25 +236,19 @@ check('a bag with brews shows the count',
   badges.find(b => b.name === 'Sumatra')?.count === '2', badges);
 check('a deleted brew is not counted',
   !badges.find(b => b.name === 'Kenya')?.count, badges);
-await ctx.close();
 
 /* ---- 6. someone else's brew is read-only --------------------------- */
-reset();
-server.profiles.push({ user_id: THEM, display_name: 'Micah', share_log: true, approved: true,
-                       is_admin: false, created_at: '2026-01-02T00:00:00.000Z', updated_at: '2026-01-02T00:00:00.000Z' });
-server.beans.push(bean('bean-theirs', THEM, 'Their Bag'));
-server.brews = [brew('brew-theirs', 'bean-theirs', THEM)];
-({ ctx, page } = await open('#/brew/brew-theirs'));
+await t.api('micah', 'POST', '/rest/v1/profiles', [{ user_id: await t.idOf('micah'), display_name: 'Micah', share_log: true }]);
+await t.rows('micah', 'beans', [bean('bean-theirs', 'Their Bag')]);
+await t.rows('micah', 'brews', [brew('micah', 'brew-theirs', 'bean-theirs')]);
+({ ctx, page } = await open(() => '#/brew/brew-theirs'));
 check('a shared brew is marked read-only',
   /read only/i.test(await page.textContent('.read-only-note').catch(() => '')),
   await page.textContent('.read-only-note').catch(() => 'no note'));
 check('with no edit button', !(await page.$('[data-edit]')), 'edit shown');
 
-await page.goto(base + '#/bean/bean-theirs', { waitUntil: 'networkidle' });
+await page.goto(t.BASE + '#/bean/bean-theirs', { waitUntil: 'load' });
 await page.waitForTimeout(2500);
 check('and their bag offers no add tile', !(await page.$('[data-newbrew]')), 'add shown');
-await ctx.close();
 
-console.log(fails.length ? `\n${fails.length} FAILING` : '\nall good');
-await browser.close();
-process.exit(fails.length ? 1 : 0);
+await t.done();

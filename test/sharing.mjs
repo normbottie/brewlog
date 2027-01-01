@@ -1,93 +1,65 @@
-import { chromium } from 'playwright';
+/* A shared log on the real test stack: Deb's entries show in Everyone with
+   her name and colour, drop out of Mine, and are read-only everywhere —
+   in the page, in the store, and at the server. */
+import { stack } from './lib/stack.mjs';
 
-const base = 'http://localhost:8899/index.html';
-const ME    = '00000000-0000-4000-8000-000000000001';
-const FRIEND= '00000000-0000-4000-8000-000000000002';
+const t = await stack('sharing');
+const { check } = t;
+const scope = () => { try { localStorage.setItem('brewlog.scope.beans', '1'); localStorage.setItem('brewlog.scope.cafes', '1'); } catch {} };
+const now = new Date().toISOString();
 
-const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium' });
-const page = await browser.newPage({ viewport: { width: 414, height: 896 } });
-const errs = [];
-page.on('pageerror', e => errs.push('pageerror: ' + e.message));
+await t.device('deb', { name: 'Deb', share: true });
+await t.rows('deb', 'beans', [{ id: 'sh-theirs', name: 'Their Ethiopia', roaster: 'Sey',
+  ratings: { aromatics: 5, acidity: 4, sweetness: 4, aftertaste: 4, body: 2 }, overall: 5,
+  flavor_notes: [], created_at: now, updated_at: now, deleted: false }]);
+await t.rows('deb', 'cafes', [{ id: 'sh-cafe', name: 'Their Cafe', address: '1 Main St', lat: 40.7, lng: -73.9,
+  rating: 4, notes: 'nice', created_at: now, updated_at: now, deleted: false }]);
+await t.rows('norm', 'beans', [{ id: 'sh-mine', name: 'My Kenya', roaster: 'Onyx',
+  ratings: { aromatics: 4, acidity: 4, sweetness: 3, aftertaste: 3, body: 3 }, overall: 4,
+  flavor_notes: [], created_at: now, updated_at: now, deleted: false }]);
 
-await page.addInitScript(([me, friend]) => {
-  try {
-    localStorage.setItem('brewlog.auth.session', JSON.stringify({
-      access_token: 't', refresh_token: 'r', expires_at: Date.now() + 864e5,
-      user: { id: me, email: 'me@example.com' },
-    }));
-    localStorage.setItem('brewlog.scope.beans', '1');
-    localStorage.setItem('brewlog.scope.cafes', '1');
-  } catch {}
-  window.__seed = { me, friend };
-}, [ME, FRIEND]);
+const { page } = await t.device('norm', { hash: '#/beans', init: scope });
+const names = () => page.$$eval('.bean-card .name', els => els.map(e => e.textContent.trim()));
 
-await page.goto(base + '#/beans', { waitUntil: 'networkidle' });
-await page.waitForTimeout(700);
+let shown = await names();
+check('Everyone shows both logs', shown.includes('My Kenya') && shown.includes('Their Ethiopia'), shown);
+const shared = await page.$$eval('.bean-card.shared .name', e => e.map(x => x.textContent.trim()));
+check('her card is marked shared, mine is not', shared.includes('Their Ethiopia') && !shared.includes('My Kenya'), shared);
+const badge = await page.$$eval('.bean-card.shared', cards => cards
+  .filter(c => c.querySelector('.name')?.textContent.trim() === 'Their Ethiopia')
+  .map(c => ({ name: c.querySelector('.owner-name')?.textContent.trim(),
+               color: c.querySelector('.owner-dot') && getComputedStyle(c.querySelector('.owner-dot')).backgroundColor }))[0]);
+check('with her name on it', badge?.name === 'Deb', badge);
+check('and her colour', !!badge?.color && badge.color !== 'rgba(0, 0, 0, 0)', badge);
 
-// seed: my bean, friend's bean, friend's cafe, and both profiles
-await page.evaluate(async () => {
-  const { me, friend } = window.__seed;
-  const { idb, metaSet } = await import('./js/idb.js');
-  const now = new Date().toISOString();
-  await idb.put('beans', { id: 'b-mine', user_id: me, name: 'My Kenya', roaster: 'Onyx',
-    ratings: { aromatics: 4, acidity: 4, sweetness: 3, aftertaste: 3, body: 3 }, overall: 4,
-    flavor_notes: [], created_at: now, updated_at: now, deleted: false });
-  await idb.put('beans', { id: 'b-theirs', user_id: friend, name: 'Their Ethiopia', roaster: 'Sey',
-    ratings: { aromatics: 5, acidity: 4, sweetness: 4, aftertaste: 4, body: 2 }, overall: 5,
-    flavor_notes: [], created_at: now, updated_at: now, deleted: false });
-  await idb.put('cafes', { id: 'c-theirs', user_id: friend, name: 'Their Cafe',
-    address: '1 Main St', lat: 40.7, lng: -73.9, rating: 4, notes: 'nice',
-    created_at: now, updated_at: now, deleted: false });
-  await metaSet('profiles', [
-    { user_id: me, display_name: 'Norm', share_log: true, _slot: -1 },
-    { user_id: friend, display_name: 'Deb', share_log: true, _slot: 0 },
-  ]);
-});
-await page.reload({ waitUntil: 'networkidle' });
-await page.waitForTimeout(1200);
-
-const names = await page.$$eval('.bean-card .name', els => els.map(e => e.textContent.trim()));
-console.log('Everyone shows:', names);
-console.log('shared card marked:', await page.$$eval('.bean-card.shared .name', e => e.map(x=>x.textContent.trim())));
-console.log('owner badge text:', await page.$eval('.bean-card.shared .owner-name', e => e.textContent.trim()).catch(()=>'(none)'));
-console.log('owner color:', await page.$eval('.bean-card.shared .owner-dot', e => getComputedStyle(e).backgroundColor));
-
-// switch to Mine
 await page.click('[data-sc="mine"]');
 await page.waitForTimeout(900);
-console.log('Mine shows:', await page.$$eval('.bean-card .name', els => els.map(e => e.textContent.trim())));
+shown = await names();
+check('Mine shows only mine', shown.includes('My Kenya') && !shown.includes('Their Ethiopia'), shown);
 
-// friend's bean detail must be read-only
-await page.goto(base + '#/bean/b-theirs', { waitUntil: 'networkidle' });
-await page.waitForTimeout(900);
-console.log('edit button on shared bean:', !!(await page.$('[data-edit]')));
-console.log('delete button on shared bean:', !!(await page.$('[data-del]')));
-console.log('read-only note:', !!(await page.$('.read-only-note')));
+await t.go(page, '#/bean/sh-theirs', 1200);
+check('no edit button on her bean', !(await page.$('[data-edit]')), 'shown');
+check('no delete button on her bean', !(await page.$('[data-del]')), 'shown');
+check('a read-only note says so', !!(await page.$('.read-only-note')), 'missing');
 
-// direct edit URL must bounce
-await page.goto(base + '#/bean/b-theirs/edit', { waitUntil: 'networkidle' });
-await page.waitForTimeout(1000);
-console.log('edit URL redirected to:', await page.evaluate(() => location.hash));
+await t.go(page, '#/bean/sh-theirs/edit', 1200);
+check('her edit URL bounces', !/\/edit$/.test(await page.evaluate(() => location.hash)), await page.evaluate(() => location.hash));
 
-// the store must refuse to write a foreign row
-console.log('save foreign rejected:', await page.evaluate(async () => {
-  const s = await import('./js/store.js');
-  try { await s.saveBean(await s.getBean('b-theirs')); return false; }
-  catch (e) { return e.message; }
-}));
+const refused = await t.store(page, async (s) => {
+  try { await s.saveBean(await s.getBean('sh-theirs')); return false; } catch (e) { return e.message; }
+});
+check('the store refuses to write her row', !!refused, refused);
+const server = await t.api('norm', 'POST', '/rest/v1/beans', [{ id: 'sh-theirs', name: 'Mine now' }]);
+check('and so does the server', server.status >= 400, server);
 
-// friend's cafe read-only
-await page.goto(base + '#/cafe/c-theirs', { waitUntil: 'networkidle' });
-await page.waitForTimeout(900);
-console.log('cafe save button:', !!(await page.$('[data-save]')));
-console.log('cafe notes readonly:', await page.$eval('[data-notes]', e => e.readOnly));
+await t.go(page, '#/cafe/sh-cafe', 1200);
+check('her café has no save button', !(await page.$('[data-save]')), 'shown');
+const notes = await page.$eval('[data-notes]', e => e.readOnly).catch(() => 'no notes field');
+check('and its notes are read-only', notes === true, notes);
 
-await page.goto(base + '#/beans', { waitUntil: 'networkidle' });
-await page.waitForTimeout(1400);
+await t.go(page, '#/beans', 1400);
 await page.screenshot({ path: 'test/shots/sharing-beans.png' });
-await page.goto(base + '#/settings', { waitUntil: 'networkidle' });
-await page.waitForTimeout(900);
+await t.go(page, '#/settings', 900);
 await page.screenshot({ path: 'test/shots/sharing-settings.png' });
 
-console.log('\nerrors:', errs.length ? errs.join('\n') : 'none');
-await browser.close();
+await t.done();

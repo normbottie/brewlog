@@ -13,6 +13,7 @@ import { thumbIcon, brewSheet } from './brew-sheet.js';
 import { radarMini } from '../radar.js';
 import { shotSpark, shotChart } from './shot-chart.js';
 import { showVisitPhoto, visitSheet } from './visit-sheet.js';
+import { aspects, deckHTML, bindDeck } from '../deck.js';
 import { buildFeed, ago } from '../feed.js';
 import { pushState, enablePush, standalone } from '../push.js';
 
@@ -114,13 +115,6 @@ function photoStack(items, forceOpen) {
   return deckHTML(items, true);
 }
 
-function deckHTML(items, mini) {
-  return `<div class="fc-deck${mini ? ' mini' : ''}" data-deck>
-    ${items.map((it, k) => `<div class="deck-card" data-k="${k}"><${it.tag} class="deck-hit" draggable="false" ${it.attr}>${it.img}</${it.tag}></div>`).join('')}
-    <div class="deck-count" aria-live="polite">1 / ${items.length}</div>
-  </div>`;
-}
-
 /* Returns the card's parts: text for the left column, the photo stack for the
    right, and anything that needs the full width below them. */
 function body(card, forceOpen = false) {
@@ -170,83 +164,6 @@ function body(card, forceOpen = false) {
   return { rating: '<span class="fc-want">Want to go</span>', text: card.cafe.address ? `<div class="fc-sub">${esc(card.cafe.address)}</div>` : '' };
 }
 
-/* Swipe the top photo away and it goes to the back of the deck; swipe the
-   other way to bring the last one back. A tap opens the photo as before. */
-function bindDeck(deck) {
-  if (deck.dataset.bound) return;
-  deck.dataset.bound = '1';
-  const mini = deck.classList.contains('mini');
-  const cards = [...deck.querySelectorAll('.deck-card')];
-  const n = cards.length;
-  const count = deck.querySelector('.deck-count');
-  let top = 0;
-  const place = (animate = true) => {
-    cards.forEach((c, k) => {
-      const rel = (k - top + n) % n;
-      c.style.transition = animate ? 'transform .28s var(--ease, ease), opacity .28s, scale .15s' : 'scale .15s';
-      c.style.zIndex = String(n - rel);
-      c.style.opacity = rel > 2 ? '0' : '1';
-      const [dx1, dx2] = mini ? [6, 11] : [14, 26];
-      c.style.transform = rel === 0 ? '' : `translateX(${rel === 1 ? dx1 : dx2}px) rotate(${rel === 1 ? 4 : 8}deg) scale(${rel === 1 ? 0.96 : 0.92})`;
-      c.setAttribute('aria-hidden', String(rel !== 0));
-    });
-    count.textContent = `${top + 1} / ${n}`;
-  };
-  // the deck takes the first photo's shape
-  const first = cards[0].querySelector('img');
-  const [lo, hi] = mini ? [0.56, 1.9] : [0.75, 1.5];
-  const key = `deck:${mini}:${first.dataset.vimg || first.dataset.brewimg}`;
-  if (aspects.has(key)) deck.style.aspectRatio = aspects.get(key);   // no jump when you come back
-  const shape = () => {
-    if (!first.naturalWidth) return;
-    deck.style.aspectRatio = String(Math.min(hi, Math.max(lo, first.naturalWidth / first.naturalHeight)));
-    aspects.set(key, deck.style.aspectRatio);
-  };
-  first.addEventListener('load', shape); shape();
-  place(false);
-
-  let x0 = null, y0 = 0, dx = 0, dragging = false, swallow = false;
-  deck.addEventListener('pointerdown', (e) => {
-    x0 = e.clientX; y0 = e.clientY; dx = 0; dragging = false;
-  });
-  // a mouse drag would otherwise start dragging the link or image itself
-  deck.addEventListener('dragstart', (e) => e.preventDefault());
-  deck.addEventListener('pointermove', (e) => {
-    if (x0 === null) return;
-    dx = e.clientX - x0;
-    if (!dragging && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(e.clientY - y0)) {
-      dragging = true; deck.setPointerCapture?.(e.pointerId);
-    }
-    if (!dragging) return;
-    const c = cards[top];
-    c.style.transition = 'scale .15s';
-    c.style.transform = `translateX(${dx}px) rotate(${dx / 18}deg)`;
-  });
-  const end = () => {
-    if (x0 === null) return;
-    x0 = null;
-    if (!dragging) return;
-    swallow = true; setTimeout(() => { swallow = false; }, 0);
-    if (Math.abs(dx) < 60) { place(); return; }
-    if (dx < 0) {                        // away to the left: on to the next, this one to the back
-      const c = cards[top];
-      c.style.transition = 'transform .2s ease-in';
-      c.style.transform = `translateX(${-deck.offsetWidth * 1.1}px) rotate(-14deg)`;
-      setTimeout(() => { top = (top + 1) % n; place(); }, 190);
-    } else {                             // to the right: the last one comes back on top
-      top = (top - 1 + n) % n;
-      const c = cards[top];
-      c.style.transition = 'none';
-      c.style.zIndex = String(n + 1);
-      c.style.transform = `translateX(${deck.offsetWidth * 1.1}px) rotate(14deg)`;
-      requestAnimationFrame(() => requestAnimationFrame(() => place()));
-    }
-  };
-  deck.addEventListener('pointerup', end);
-  deck.addEventListener('pointercancel', () => { x0 = null; dragging = false; place(); });
-  // a swipe isn't a tap: don't open the photo at the end of one
-  deck.addEventListener('click', (e) => { if (swallow) { e.preventDefault(); e.stopPropagation(); } }, true);
-}
 
 /* Notifications are off until you turn them on in the Home Screen app, and
    that lives deep in Settings: offer it once, here, where hearts happen. */
@@ -300,7 +217,6 @@ async function offerPush(slot) {
 }
 
 let savedY = null;               // where the feed was scrolled when you left it
-const aspects = new Map();       // photo -> its shape, so tiles don't jump as they load
 function restoreScroll() {
   if (savedY == null) return;
   const y = savedY;

@@ -147,28 +147,34 @@ test/               Playwright checks (views, edit flow, auth, imaging)
 
 ## Tests
 
-`test/selfhost.mjs` runs against a real stack (API + nginx) with
-`BREWLOG_DEV_IDENTITY=1` on the API, so it can pose as different members with
-an `X-Dev-Email` header. Never set that variable in production. The older
-tests below fake Supabase at the network layer and predate the move; some
-assume the old sign-in screen.
+Unit tests (no browser) run in a Node container:
 
 ```bash
-python3 -m http.server 8899 &
-node test/shots.mjs      # screenshots every view, reports console errors
-node test/edit.mjs       # the edit-an-existing-bag image flow
-node test/auth.mjs       # sign-in UI and magic-link callback handling
-node test/imaging.mjs    # the local framing pipeline on synthetic bags
-node test/links.mjs      # bean-cafe links, roaster pages, the share card
+docker run --rm -v "$PWD":/w -w /w node:24-alpine node --test \
+  test/postnotify.mjs test/hearts.mjs test/visits.mjs test/feed.mjs test/internal.mjs \
+  test/exif.mjs test/placescap.mjs test/searchfold.mjs test/cluster.mjs
 ```
 
-Output lands in `test/shots/`.
-
-`test/internal.mjs` checks the internal service API (no browser needed):
+Browser tests run against a real, throwaway stack: the API (with
+`BREWLOG_DEV_IDENTITY=1`, so a test can be any member by sending an
+`X-Dev-Email` header; never set it in production) and nginx, on a private
+Docker network, with Playwright in its own container. `test/run-browser.sh`
+starts all of it and cleans up after:
 
 ```bash
-docker run --rm -v "$PWD":/w -w /w node:24-alpine node --test test/internal.mjs
+sh test/run-browser.sh                      # every browser test
+sh test/run-browser.sh test/brews.mjs       # just some
 ```
+
+Each test builds on `test/lib/stack.mjs`: `t.device('norm')` is a signed-in,
+set-up browser; `t.rows` / `t.upload` seed data as any member; `t.api` reads
+the server; `t.store(page, s => …)` runs store functions in the page. People
+are named per test (`norm.brews@example.com`), so tests share one stack.
+`admin.admin@example.com` is the stack's only admin. Google Maps, Places and
+Gemini can't be reached from the stack, so tests stub Places and the Gemini
+proxy, and the map-only checks live in unit tests (`test/cluster.mjs`).
+Screenshots (`shots.mjs`, `edit.mjs`, `imaging.mjs`, `sharing.mjs`) land in
+`test/shots/`.
 
 ## Internal service API (Bianca)
 

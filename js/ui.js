@@ -259,6 +259,23 @@ function unlockPage() {
 const openCloses = new Set();
 addEventListener('hashchange', () => { [...openCloses].forEach(c => c()); });
 
+/* Hold the page still under a full-screen layer that isn't a sheet (the
+   photo viewer): the same pinning, and it closes when you leave the page.
+   Returns the release, to call once the layer closes. */
+export function holdPage(close) {
+  openCloses.add(close);
+  lockPage();
+  openSheets++;
+  document.body.classList.add('sheet-open');
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    openCloses.delete(close);
+    if (--openSheets === 0) { document.body.classList.remove('sheet-open'); unlockPage(); }
+  };
+}
+
 export function sheet(title, render) {
   const backdrop = h(`<div class="sheet-backdrop"><div class="sheet">
     <div class="grabber" role="button" tabindex="0" aria-label="Close"></div>

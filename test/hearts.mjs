@@ -68,16 +68,19 @@ test('a heart on a card you cannot see stays hidden from you', async () => {
   assert.ok((await quiet('GET', '/rest/v1/hearts')).body.some(x => x.id === 'h8'), 'the card owner sees it');
 });
 
-test('hearting notifies the card owner once; taking it back and again does too, own hearts never', async () => {
+test('a like notifies the post’s owner only the first time, on any device; own likes never', async () => {
+  await norm('POST', '/rest/v1/beans', [{ id: 'bean-l', name: 'Liked once', roaster: 'Ray' }]);
   pushLog.length = 0;
-  await micah('POST', '/rest/v1/hearts', [{ id: 'h1', deleted: true }]);
-  await micah('POST', '/rest/v1/hearts', [{ id: 'h1', deleted: false }]);
-  await micah('POST', '/rest/v1/hearts', [{ id: 'h1', deleted: false }]);   // already on: no repeat
-  await norm('POST', '/rest/v1/hearts', [{ id: 'h7', card: 'bean:bean-n' }]);   // own card
+  await micah('POST', '/rest/v1/hearts', [{ id: 'hl1', card: 'bean:bean-l' }]);
+  await micah('POST', '/rest/v1/hearts', [{ id: 'hl1', deleted: true }]);
+  await micah('POST', '/rest/v1/hearts', [{ id: 'hl1', deleted: false }]);       // liked again: quiet
+  await micah('POST', '/rest/v1/hearts', [{ id: 'hl1', deleted: true }]);
+  await micah('POST', '/rest/v1/hearts', [{ id: 'hl2', card: 'bean:bean-l' }]);  // again from another device: quiet
+  await norm('POST', '/rest/v1/hearts', [{ id: 'hl3', card: 'bean:bean-l' }]);   // own post
   await new Promise(r => setTimeout(r, 50));
   assert.equal(pushLog.length, 1);
   assert.equal(pushLog[0].to, N);
-  assert.match(pushLog[0].data.body, /^Micah ❤️ your new bag “Jamaican Blue Mountain”$/);
+  assert.match(pushLog[0].data.body, /^Micah ❤️ your new bag “Liked once”$/);
 });
 
 test('comments: readable like hearts, text required and fixed once written, delete only', async () => {

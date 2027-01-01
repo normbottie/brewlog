@@ -481,6 +481,7 @@ export const brewFullKey = (id) => `brew:${id}:full`;
 const brewSrcKey = (id) => `brewsrc:${id}`;
 
 const brewURLs = new Map();   // id -> { url, src, size }
+const brewDownloads = new Map();   // id:size:src -> a download in flight
 
 /* Keyed by id and size: a screen can show a brew's thumbnail and its full
    photo at once (a feed stack), and one used to revoke the other's URL. */
@@ -523,7 +524,15 @@ export async function brewImageURL(brew, size = 'thumb') {
   }
   if (!blob && src) {
     try {
-      blob = await sb.downloadImage(src);
+      /* Two parts of a screen asking at once (the photo and its backdrop,
+         a render and the re-render after sync) share one download. */
+      const k = `${brew.id}:${size}:${src}`;
+      let p = brewDownloads.get(k);
+      if (!p) {
+        p = sb.downloadImage(src).finally(() => brewDownloads.delete(k));
+        brewDownloads.set(k, p);
+      }
+      blob = await p;
     } catch {
       // a storage path is not something an <img> can load — see beanImageURL
       if (wantFull) return brewImageURL(brew, 'thumb');

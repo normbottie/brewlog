@@ -3,34 +3,25 @@
    Everything here is derived rather than stored — a café's bean list, a
    roaster's averages — so the risk is that a link silently points nowhere.
    These checks follow each link in both directions. */
-import { chromium } from 'playwright';
+import { stack } from './lib/stack.mjs';
 
-const base = 'http://localhost:8899/index.html';
-const ME = '00000000-0000-4000-8000-000000000000';
 
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFUlEQVR4nGP8z4AKmBhIFRhVMKoAAI5QAR9Qm0MgAAAAAElFTkSuQmCC', 'base64');
 
-const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium' });
-const ctx = await browser.newContext({ viewport: { width: 414, height: 896 } });
-const page = await ctx.newPage();
-const errs = [];
-page.on('pageerror', e => errs.push('pageerror: ' + e.message));
 
-const fails = [];
-const check = (name, ok, got) => {
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `  (got ${JSON.stringify(got)})`}`);
-  if (!ok) fails.push(name);
-};
+const t = await stack('links');
+const { check } = t;
+const ME = await t.idOf('norm');
 
 const iso = (d) => new Date(d).toISOString();
 const CAFE = {
-  id: 'cafe-sey', user_id: ME, name: 'Sey Coffee', address: '18 Grattan St, Brooklyn',
+  id: 'ln-cafe-sey', user_id: ME, name: 'Sey Coffee', address: '18 Grattan St, Brooklyn',
   lat: 40.7069, lng: -73.9339, rating: 5, notes: 'Bright room.', visited_on: '2026-06-01',
   deleted: false, created_at: iso('2026-01-01'), updated_at: iso('2026-01-01'),
 };
 const OTHER_CAFE = {
-  ...CAFE, id: 'cafe-other', name: 'Abraço', address: '81 E 7th St', rating: 4,
+  ...CAFE, id: 'ln-cafe-other', name: 'Abraço', address: '81 E 7th St', rating: 4,
 };
 
 const bean = (id, over) => ({
@@ -44,15 +35,15 @@ const bean = (id, over) => ({
 });
 
 const BEANS = [
-  bean('bean-a', { name: 'Kirinyaga AB', overall: 5 }),
-  bean('bean-b', { name: 'Gatomboya', overall: 3, created_at: iso('2026-01-15') }),
+  bean('ln-bean-a', { name: 'Kirinyaga AB', overall: 5 }),
+  bean('ln-bean-b', { name: 'Gatomboya', overall: 3, created_at: iso('2026-01-15') }),
   // same roaster, spelled differently and bought somewhere else
-  bean('bean-c', {
+  bean('ln-bean-c', {
     name: 'Geometry', roaster: '  onyx coffee lab ', cafe_id: OTHER_CAFE.id,
     overall: 0, origin: 'Ethiopia', process: 'Natural', created_at: iso('2026-01-10'),
   }),
   // a different roaster entirely — must not leak into the roaster page
-  bean('bean-d', { name: 'Monarch', roaster: 'Counter Culture', cafe_id: '', overall: 4 }),
+  bean('ln-bean-d', { name: 'Monarch', roaster: 'Counter Culture', cafe_id: '', overall: 4 }),
 ];
 
 const server = {
@@ -63,61 +54,46 @@ const server = {
   upserts: [],
 };
 
-await page.addInitScript((me) => {
-  try {
-    localStorage.setItem('brewlog.auth.session', JSON.stringify({
-      access_token: 't', refresh_token: 'r', expires_at: Date.now() + 86400000,
-      user: { id: me, email: 'norm@example.com' },
-    }));
-  } catch {}
-}, ME);
 
-await page.route('**/basemaps.cartocdn.com/**', r => r.abort());
-await page.route('**/*.supabase.co/**', async (route) => {
-  const req = route.request();
-  const url = new URL(req.url());
-  const json = (b, s = 200) => route.fulfill({ status: s, contentType: 'application/json', body: JSON.stringify(b) });
-  if (url.pathname.startsWith('/auth/v1/')) return json({ id: ME, email: 'norm@example.com' });
-  if (url.pathname.startsWith('/storage/v1/object/public/')) {
-    return route.fulfill({ contentType: 'image/png', body: PNG });
-  }
-  if (url.pathname.startsWith('/storage/v1/')) return json({ Key: 'ok' });
-  const table = url.pathname.replace('/rest/v1/', '');
-  if (req.method() === 'GET') return json(server[table] || []);
-  server.upserts.push({ table, rows: JSON.parse(req.postData() || '[]') });
-  return json([], 201);
-});
+await t.rows('norm', 'cafes', server.cafes);
+await t.rows('norm', 'beans', server.beans);
+// the roaster page counts thumbs on brews now, not the old bag score
+const brewOf = (id, bean_id, verdict) => ({ id, bean_id, brewed_on: '2026-05-10', method: 'V60', verdict,
+  created_at: iso('2026-05-10'), updated_at: iso('2026-05-10') });
+await t.rows('norm', 'brews', [brewOf('ln-brew-1', 'ln-bean-a', 'up'), brewOf('ln-brew-2', 'ln-bean-b', 'up'),
+  brewOf('ln-brew-3', 'ln-bean-b', 'down'), brewOf('ln-brew-4', 'ln-bean-d', 'up')]);
+const { page, errs } = await t.device('norm', { share: false });
 
 const go = async (hash) => {
-  await page.goto(base + hash, { waitUntil: 'networkidle' });
+  await page.goto(t.BASE + hash, { waitUntil: 'load' });
   await page.waitForTimeout(2500);
 };
 
 /* ---- bean → café --------------------------------------------------- */
 
-await go('#/bean/bean-a');
-const cafeLink = await page.$('a.cafe-row[href="#/cafe/cafe-sey"]');
+await go('#/bean/ln-bean-a');
+const cafeLink = await page.$('a.cafe-row[href="#/cafe/ln-cafe-sey"]');
 check('a bean shows the café it came from', !!cafeLink,
   await page.$$eval('a.cafe-row', els => els.map(e => e.getAttribute('href'))));
 
-await page.click('a.cafe-row[href="#/cafe/cafe-sey"]');
+await page.click('a.cafe-row[href="#/cafe/ln-cafe-sey"]');
 await page.waitForTimeout(2200);
-check('following it lands on the café', page.url().includes('#/cafe/cafe-sey'), page.url());
+check('following it lands on the café', page.url().includes('#/cafe/ln-cafe-sey'), page.url());
 
 /* ---- café → beans -------------------------------------------------- */
 
 const listed = await page.$$eval('[data-beans] a.cafe-row', els => els.map(e => e.getAttribute('href')));
 check('the café lists both bags bought there',
-  listed.includes('#/bean/bean-a') && listed.includes('#/bean/bean-b'), listed);
-check('and not the bag bought elsewhere', !listed.includes('#/bean/bean-c'), listed);
+  listed.includes('#/bean/ln-bean-a') && listed.includes('#/bean/ln-bean-b'), listed);
+check('and not the bag bought elsewhere', !listed.includes('#/bean/ln-bean-c'), listed);
 
-await go('#/cafe/cafe-other');
+await go('#/cafe/ln-cafe-other');
 const other = await page.$$eval('[data-beans] a.cafe-row', els => els.map(e => e.getAttribute('href')));
-check('a different café lists only its own', other.length === 1 && other[0] === '#/bean/bean-c', other);
+check('a different café lists only its own', other.length === 1 && other[0] === '#/bean/ln-bean-c', other);
 
 /* ---- the link survives a round trip through the editor ------------- */
 
-await go('#/bean/bean-a/edit');
+await go('#/bean/ln-bean-a/edit');
 const picked = await page.$eval('[data-f="cafe_id"]', el => el.value).catch(() => 'no picker');
 check('the editor pre-selects the linked café', picked === CAFE.id, picked);
 
@@ -128,22 +104,23 @@ check('changing it re-points the bean',
   !!(await page.$(`a.cafe-row[href="#/cafe/${OTHER_CAFE.id}"]`)),
   await page.$$eval('a.cafe-row', els => els.map(e => e.getAttribute('href'))));
 
-const pushedBean = server.upserts.flatMap(u => u.rows).filter(r => r.id === 'bean-a').pop();
+const mine = async () => (await t.api('norm', 'GET', '/rest/v1/beans')).body || [];
+const pushedBean = (await mine()).find(r => r.id === 'ln-bean-a');
 check('and the new café id syncs', pushedBean?.cafe_id === OTHER_CAFE.id, pushedBean?.cafe_id);
 
 /* An unlinked bean must push null, not "" — the column is text now, but an
    empty string is not "no café" and would read back as a dangling link. */
-await go('#/bean/bean-d/edit');
+await go('#/bean/ln-bean-d/edit');
 await page.click('[data-save]');
 await page.waitForTimeout(3000);
-const pushedD = server.upserts.flatMap(u => u.rows).filter(r => r.id === 'bean-d').pop();
+const pushedD = (await mine()).find(r => r.id === 'ln-bean-d');
 check('no café pushes as null', pushedD && pushedD.cafe_id === null, pushedD?.cafe_id);
 
 /* ---- roaster page --------------------------------------------------
    The header was rebuilt in 9db8985 (portrait beside the facts, not a
    full-bleed hero), so the roaster link now lives in .head-meta. */
 
-await go('#/bean/bean-a');
+await go('#/bean/ln-bean-a');
 const roasterHref = await page.$eval('.head-meta a.roaster', el => el.getAttribute('href')).catch(() => 'none');
 check('the roaster name is a link', roasterHref === '#/roaster/onyx%20coffee%20lab', roasterHref);
 
@@ -151,12 +128,12 @@ await page.click('.head-meta a.roaster');
 await page.waitForTimeout(2500);
 const bags = await page.$$eval('a.cafe-row', els => els.map(e => e.getAttribute('href')));
 check('the roaster page gathers every bag of theirs',
-  ['#/bean/bean-a', '#/bean/bean-b', '#/bean/bean-c'].every(h => bags.includes(h)), bags);
-check('including one spelled differently', bags.includes('#/bean/bean-c'), bags);
-check('and nobody else’s', !bags.includes('#/bean/bean-d'), bags);
+  ['#/bean/ln-bean-a', '#/bean/ln-bean-b', '#/bean/ln-bean-c'].every(h => bags.includes(h)), bags);
+check('including one spelled differently', bags.includes('#/bean/ln-bean-c'), bags);
+check('and nobody else’s', !bags.includes('#/bean/ln-bean-d'), bags);
 
 const avg = await page.$eval('.stat-row .big', el => el.textContent.trim());
-check('the average ignores unrated bags', avg === '4.0', avg);   // (5 + 3) / 2
+check('it counts the thumbs up on its own bags only', avg === '2', avg);   // a + b, not d
 
 const heading = await page.$eval('.topbar h1', el => el.textContent.trim());
 check('and it is titled with the spelling you used last', heading === 'Onyx Coffee Lab', heading);
@@ -168,7 +145,7 @@ check('an unknown roaster says so, rather than throwing',
 
 /* ---- share card ---------------------------------------------------- */
 
-await go('#/bean/bean-a');
+await go('#/bean/ln-bean-a');
 await page.click('[data-card]');
 await page.waitForTimeout(2500);
 const cardSrc = await page.$eval('.sheet-body img', el => el.getAttribute('src')).catch(() => '');
@@ -186,7 +163,4 @@ check('the png is a 1080×1350 portrait',
   size.type === 'image/png' && size.w === 1080 && size.h === 1350, size);
 check('and is not a blank canvas', size.bytes > 20000, size);
 
-console.log('\nerrors:', errs.length ? errs.join('\n') : 'none');
-console.log(fails.length ? `\n${fails.length} FAILING` : '\nall good');
-await browser.close();
-process.exit(fails.length || errs.length ? 1 : 0);
+await t.done();

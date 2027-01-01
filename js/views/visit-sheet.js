@@ -7,6 +7,7 @@ import {
 } from '../store.js';
 import { h, esc, icon, verdictPicker, bindVerdict, toast, confirmSheet, sheet } from '../ui.js';
 import { brewVariants, photoMeta } from '../imaging.js';
+import { photoViewer } from '../deck.js';
 
 export function visitSheet(cafe, existing, onDone) {
   const isNew = !existing;
@@ -174,9 +175,12 @@ export function photoPicker(node, visit, added, urls = [], { onTaken, onPhotos }
   };
 }
 
-/** A photo filling a sheet. */
-export async function showVisitPhoto(visit, photo) {
-  const url = await visitPhotoURL(visit, photo, 'full');
-  if (!url) return;
-  sheet('', () => h(`<div class="visit-photo-full"><img src="${url}" alt=""></div>`));
+/** A visit's photos full screen, as a deck, starting on the one tapped. */
+export function showVisitPhoto(visit, photo) {
+  const photos = visit.photos?.length ? visit.photos : [photo];
+  const start = Math.max(0, photos.findIndex(p => p.id === photo.id));
+  photoViewer(photos.map(p => ({
+    thumb: visitPhotoURL(visit, p, 'thumb').catch(() => null),
+    full: visitPhotoURL(visit, p, 'full').catch(() => null),
+  })), start);
 }

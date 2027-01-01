@@ -1,24 +1,18 @@
-import { chromium } from 'playwright';
+/* The local studio render (no AI): three synthetic bag photos go through
+   localStudio, and each must come out as a real image. The results land in
+   test/shots/ to look at. */
+import { stack } from './lib/stack.mjs';
 import fs from 'node:fs';
 
-const OUT = '/root/brewlog/test/shots';
+const OUT = 'test/shots';
 fs.mkdirSync(OUT, { recursive: true });
 
-const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium' });
-const page = await browser.newPage({ viewport: { width: 900, height: 1200 } });
-page.on('pageerror', e => console.log('pageerror:', e.message));
-
-await page.goto('http://localhost:8899/index.html', { waitUntil: 'networkidle' });
+const t = await stack('imaging');
+const { check } = t;
+const { page } = await t.device('norm', { viewport: { width: 900, height: 1200 }, share: false });
 
 const results = await page.evaluate(async () => {
   const { localStudio, fileToImage } = await import('./js/imaging.js');
-  const seed = await import('./js/seed.js');
-  void seed;
-
-  // rebuild the same synthetic photo the seeder uses, via a fresh import
-  const mod = await import('./js/seed.js');
-  void mod;
-
   // draw one directly here so we control the specimen
   function roundRect(ctx, x, y, w, h, r) {
     ctx.beginPath();
@@ -69,5 +63,9 @@ const results = await page.evaluate(async () => {
 for (const [k, v] of Object.entries(results)) {
   fs.writeFileSync(`${OUT}/img-${k}.jpg`, Buffer.from(v.split(',')[1], 'base64'));
 }
-console.log('wrote', Object.keys(results).join(', '));
-await browser.close();
+for (const name of ['green', 'dark', 'red']) {
+  const bytes = Buffer.from((results[name] || ',').split(',')[1], 'base64');
+  check(`the ${name} bag comes out of the studio as an image`,
+    bytes.length > 5000 && bytes[0] === 0xff && bytes[1] === 0xd8, bytes.length);
+}
+await t.done();
