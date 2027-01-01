@@ -73,6 +73,28 @@ check('bob sees alice\'s shared bean', bob.sees === 'Kenya AA', bob);
 check('bob is not admin', bob.admin === false, bob);
 check('bob cannot edit alice\'s bean', /another member/.test(bob.refused), bob);
 
+// --- two devices edit different fields of one bag: both edits survive ---
+const bagId = await a1.page.evaluate(async () => {
+  const s = await import('/js/store.js');
+  const x = s.blankBean(); x.name = 'Two devices'; x.roaster = 'R'; x.notes = 'first notes';
+  await s.saveBean(x); await s.sync(); return x.id;
+});
+await a2.page.evaluate(async () => (await import('/js/store.js')).sync());
+await a1.page.evaluate(async (id) => {
+  const s = await import('/js/store.js'); const x = await s.getBean(id); x.notes = 'notes from the phone'; await s.saveBean(x); await s.sync();
+}, bagId);
+await a2.page.evaluate(async (id) => {   // this device hasn't seen the new notes
+  const s = await import('/js/store.js'); const x = await s.getBean(id); x.name = 'Renamed on the laptop'; await s.saveBean(x); await s.sync();
+}, bagId);
+const both = [];
+for (const d of [a1, a2]) {
+  both.push(await d.page.evaluate(async (id) => {
+    const s = await import('/js/store.js'); await s.sync(); const x = await s.getBean(id); return [x.name, x.notes];
+  }, bagId));
+}
+check('edits on two devices to different fields both survive',
+  both.every(([n, t]) => n === 'Renamed on the laptop' && t === 'notes from the phone'), both);
+
 // --- expired session: API answers with a redirect ---
 await a2.page.route('**/rest/v1/**', route => route.fulfill({ status: 302, headers: { location: 'https://example.cloudflareaccess.com/login' } }));
 await a2.page.route('**/auth/v1/**', route => route.fulfill({ status: 302, headers: { location: 'https://example.cloudflareaccess.com/login' } }));

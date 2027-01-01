@@ -999,7 +999,7 @@ async function countPending() {
   return n;
 }
 
-const LOCAL_FIELDS = ['_dirty', '_imgDirty', '_rawDirty'];
+const LOCAL_FIELDS = ['_dirty', '_imgDirty', '_rawDirty', '_base'];
 function toRemote(rec, owner) {
   const out = { ...rec };
   LOCAL_FIELDS.forEach(f => delete out[f]);
@@ -1014,6 +1014,31 @@ function toRemote(rec, owner) {
   if ('cafe_id' in out) out.cafe_id = out.cafe_id || null;
   return out;
 }
+
+/* What goes up for an edit: only the fields that changed since this device
+   last saw the row on the server (_base), so two devices editing different
+   fields of one entry don't wipe each other's changes. The server merges a
+   partial row into what it holds. A row with no _base yet (new here, or saved
+   before this existed) goes up whole, as it always did. */
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+export function changedFields(rec, owner) {
+  const full = toRemote(rec, owner);
+  const base = rec._base;
+  if (!base || typeof base !== 'object') return full;
+  const out = { id: full.id, user_id: full.user_id };
+  for (const [k, v] of Object.entries(full)) if (!same(v, base[k])) out[k] = v;
+  // a field removed here is cleared there too
+  for (const k of Object.keys(base)) if (!(k in full) && k !== 'user_id') out[k] = null;
+  return out;
+}
+/** Local-only flags a pulled copy must not drop (a photo still waiting to go up). */
+const keepLocal = (mine) => {
+  const out = {};
+  for (const f of ['_imgDirty', '_rawDirty']) if (mine?.[f]) out[f] = mine[f];
+  return out;
+};
+/** The server's copy of a row, kept beside it as the base for the next edit. */
+const baseOf = (row) => { const b = { ...row }; LOCAL_FIELDS.forEach(f => delete b[f]); return b; };
 
 /* App settings (currently the image-API key) sync through the account so a
    second device gets them after sign-in instead of asking again. */
@@ -1088,7 +1113,7 @@ export function queueSync(delay = 1500) {
    that one is rethrown for the caller's normal error handling. */
 async function pushBatch(table, rows, owner) {
   try {
-    await sb.upsert(table, rows.map(r => toRemote(r, owner)));
+    await sb.upsert(table, rows.map(r => changedFields(r, owner)));
     return { pushed: rows, rejected: [] };
   } catch (err) {
     const refused = err.status >= 400 && err.status < 500;
@@ -1153,6 +1178,7 @@ export async function sync() {
     const refused = [];
 
     for (const table of TABLES) {
+      const justPushed = new Set();
       /* --- push --- */
       const local = await idb.all(table);
       // admins edit other members' entries, so those have to push too
@@ -1232,7 +1258,12 @@ export async function sync() {
 
       if (dirty.length) {
         const { pushed, rejected } = await pushBatch(table, dirty, owner);
-        for (const r of pushed) { delete r._dirty; await idb.put(table, r); }
+        for (const r of pushed) {
+          delete r._dirty;
+          r._base = baseOf(toRemote(r, owner));
+          justPushed.add(r.id);
+          await idb.put(table, r);
+        }
         for (const { row, err } of rejected) {
           refused.push(`${table}/${row.id}: ${err.message}`);
         }
@@ -1250,7 +1281,11 @@ export async function sync() {
           const mine = byId.get(r.id);
           // never let a pull overwrite an edit that hasn't been pushed yet
           if (mine?._dirty) continue;
-          if (!mine || (r.updated_at || '') > (mine.updated_at || '')) merged.push(r);
+          /* A row just pushed comes back merged with whatever another device
+             changed, so take it whatever the clocks say. */
+          if (!mine || justPushed.has(r.id) || (r.updated_at || '') > (mine.updated_at || '')) {
+            merged.push({ ...r, ...keepLocal(mine), _base: baseOf(r) });
+          }
         }
         if (merged.length) { await idb.putAll(table, merged); changed = true; }
         if (watermark) await metaSet(`sync:${table}`, watermark);
