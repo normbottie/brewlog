@@ -107,3 +107,19 @@ test('opting in per device, and the wording of each kind of post', async () => {
   await norm('POST', '/rest/v1/beans', [{ id: 'b2', name: 'Peru', roaster: 'Ray' }]);
   assert.deepEqual(await sentTo('beans', 'b2'), [Q], 'turned off again');
 });
+
+test('found by trying to break it: deleted posts, push addresses, huge rows', async () => {
+  await norm('POST', '/rest/v1/beans', [{ id: 'gone1', name: 'Gone', roaster: 'R' }]);
+  await norm('POST', '/rest/v1/beans', [{ id: 'gone1', deleted: true }]);
+  assert.equal((await micah('POST', '/rest/v1/comments', [{ id: 'gc1', card: 'bean:gone1', text: 'hi' }])).status, 400, 'no comment on a deleted post');
+  assert.equal((await micah('POST', '/rest/v1/hearts', [{ id: 'gh1', card: 'bean:gone1' }])).status, 400, 'no heart on a deleted post');
+  const keys = { p256dh: 'BAAA', auth: 'AAAA' };
+  for (const endpoint of ['https://127.0.0.1:9/x', 'https://evil.example.org/x', 'http://fcm.googleapis.com/x', 'https://fcm.googleapis.com:8443/x', 'nonsense']) {
+    assert.equal((await micah('POST', '/functions/v1/push/subscribe', { sub: { endpoint, keys } })).status, 400, endpoint);
+  }
+  for (const endpoint of ['https://web.push.apple.com/abc', 'https://fcm.googleapis.com/fcm/send/abc', 'https://wns2-by3p.notify.windows.com/w/?token=x']) {
+    assert.equal((await micah('POST', '/functions/v1/push/subscribe', { sub: { endpoint, keys } })).status, 200, endpoint);
+  }
+  assert.equal((await micah('POST', '/rest/v1/beans', [{ id: 'huge1', name: 'x'.repeat(300 * 1024) }])).status, 413, 'a 300 KB row is refused');
+  assert.equal((await micah('POST', '/rest/v1/beans', [{ id: 'fine1', name: 'x'.repeat(20 * 1024) }])).status, 201, 'a 20 KB row is fine');
+});

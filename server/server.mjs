@@ -309,6 +309,7 @@ function eqFilters(params) {
 }
 
 const ID_RE = /^[A-Za-z0-9-]{1,64}$/;
+const MAX_ROW = 256 * 1024;   // the largest real row is ~2 KB; this is room for long shot graphs
 
 /* --------------------------------------------------------------- /rest -- */
 
@@ -339,6 +340,7 @@ function upsertRows(me, table, body) {
     if (!row || typeof row !== 'object' || !ID_RE.test(String(row.id || ''))) {
       throw new HttpError(400, 'Every row needs a valid id', '22P02');
     }
+    if (JSON.stringify(row).length > MAX_ROW) throw new HttpError(413, 'That entry is too large');
     const existing = get.get(table, row.id);
     const owner = existing ? existing.user_id : (row.user_id || me.id);
     if (!canWrite(me, owner) || (row.user_id && row.user_id !== owner && !me.admin)) {
@@ -391,7 +393,9 @@ function cardRow(card) {
   const m = /^(bean|visit|wish|brews):([A-Za-z0-9-]{1,64})$/.exec(String(card || ''));
   if (!m) return null;
   const r = db.prepare('select user_id, data from rows where tbl = ? and id = ?').get(CARD_TABLE[m[1]], m[2]);
-  return r && { kind: m[1], owner: r.user_id, data: JSON.parse(r.data) };
+  const data = r && JSON.parse(r.data);
+  // a deleted post takes no new hearts or comments, and sends no news about them
+  return r && !data.deleted ? { kind: m[1], owner: r.user_id, data } : null;
 }
 
 /* The card must exist and be visible to whoever hearts it, and card_owner is
@@ -458,6 +462,7 @@ async function pushTo(userIds, data, fetchImpl, only = '1 = 1') {
     const subs = db.prepare(`select endpoint, sub from push_subs where user_id = ? and ${only}`).all(uid);
     pushLog.push({ to: uid, data, subs: subs.length });
     for (const s of subs) {
+      if (!pushHostOK(s.endpoint)) continue;
       try {
         const status = await sendPush(JSON.parse(s.sub), data, getVapid(), { subject: PUSH_SUBJECT, fetchImpl });
         if (status === 404 || status === 410) db.prepare('delete from push_subs where endpoint = ?').run(s.endpoint);
@@ -609,13 +614,24 @@ export async function notifyHeart(fromId, row, { fetchImpl } = {}) {
   return pushTo([c.owner], data, fetchImpl);
 }
 
+/* The server POSTs to whatever endpoint a device subscribes with, so only
+   the browsers' own push services are accepted: never an address of our choosing. */
+const PUSH_HOSTS = /^(web\.push\.apple\.com|api\.push\.apple\.com|fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|[a-z0-9-]+\.notify\.windows\.com|push\.example\.com)$/;
+export function pushHostOK(endpoint) {
+  try {
+    const u = new URL(String(endpoint || ''));
+    if (u.protocol !== 'https:' || u.port || u.username) return false;
+    return PUSH_HOSTS.test(u.hostname) && (u.hostname !== 'push.example.com' || !!process.env.BREWLOG_DEV_IDENTITY);
+  } catch { return false; }
+}
+
 async function handlePush(req, res, me, what) {
   if (what === 'key' && req.method === 'GET') return send(res, 200, { key: getVapid().publicKey });
   if (req.method !== 'POST') throw new HttpError(405, 'Method not allowed');
   const body = await readJSON(req);
   if (what === 'subscribe') {
     const sub = body?.sub;
-    if (!sub || !/^https:\/\//.test(sub.endpoint || '') || !sub.keys?.p256dh || !sub.keys?.auth) {
+    if (!sub || !pushHostOK(sub.endpoint) || !sub.keys?.p256dh || !sub.keys?.auth) {
       throw new HttpError(400, 'Not a push subscription');
     }
     db.prepare(`insert into push_subs (endpoint, user_id, sub, ua, created_at) values (?, ?, ?, ?, ?)

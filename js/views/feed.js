@@ -151,7 +151,7 @@ function body(card, forceOpen = false) {
     const bits = [b.roaster, b.origin, b.process].filter(Boolean).map(esc).join(' · ');
     // the bag's photo on the right like any post, or its initial until it has one
     const pic = `<a href="#/bean/${esc(b.id)}" class="fc-ph fc-top fc-bagpic"><img data-beanimg="${esc(b.id)}" alt="" hidden>
-      <span class="fc-initial">${esc((b.name || '?').charAt(0).toUpperCase())}</span></a>`;
+      <span class="fc-initial">${esc(String(b.name || '?').charAt(0).toUpperCase())}</span></a>`;
     return {
       text: bits ? `<div class="fc-sub">${bits}</div>` : '',
       media: forceOpen ? `<div class="fc-photos n1">${pic.replace('fc-ph fc-top', 'fc-ph')}</div>` : `<div class="fc-stack">${pic}</div>`,
@@ -406,6 +406,12 @@ export async function render(root, postKey = null) {
       ${heartRow(c.key, postKey && canEdit(c))}
     </article>`;
   };
+  /* One malformed post (say, from another member's bad data) must not take the
+     rest of the feed down with it: it is left out and logged instead. */
+  const safeCard = (c) => {
+    try { return cardHTML(c); }
+    catch (err) { console.error('[feed] left out a card that would not draw', c?.key, err); return ''; }
+  };
 
   function heartRow(key, editable = false) {
     const who_ = hearts.get(key) || [];
@@ -435,7 +441,7 @@ export async function render(root, postKey = null) {
   function more() {
     const next = cards.slice(painted, state.shown);
     if (!next.length) return;
-    const frag = h(`<div>${next.map(cardHTML).join('')}</div>`);
+    const frag = h(`<div>${next.map(safeCard).join('')}</div>`);
     const nodes = [...frag.children];
     nodes.forEach(n => list.insertBefore(n, sentinel));
     painted += next.length;
@@ -553,7 +559,7 @@ export async function render(root, postKey = null) {
     });
 
     list.addEventListener('click', onListClick);
-    list.innerHTML = cardHTML(card);
+    list.innerHTML = safeCard(card) || '<div class="glass card-pad hint">This post couldn’t be shown.</div>';
     loadImages(list.firstElementChild, card);
     list.appendChild(section);
     paintThread();
