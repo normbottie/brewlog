@@ -292,12 +292,24 @@ async function reloadForUpdate() {
 
 if ('serviceWorker' in navigator) {
   const hadController = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.addEventListener('message', (e) => {
-    if (e.data?.type === 'brewlog:updated') showUpdated();
+  /* Only when the version on screen is older than the one now saved: a
+     launch that already opened on the new files (sw.js waits for them) and
+     the new service worker taking over just after are not updates. */
+  const mine = self.BREWLOG_VERSION;
+  const workerVersion = () => new Promise((done) => {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = (e) => done(e.data);
+    navigator.serviceWorker.controller?.postMessage({ type: 'brewlog:version' }, [ch.port2]);
+    setTimeout(() => done(null), 3000);
   });
-  // a new sw.js took over a page the old one served: that is an update too
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (hadController && !updating) showUpdated();
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data?.type === 'brewlog:updated' && (!mine || e.data.version !== mine)) showUpdated();
+  });
+  // a new sw.js took over a page the old one served: an update too, if its version differs
+  navigator.serviceWorker.addEventListener('controllerchange', async () => {
+    if (!hadController || updating) return;
+    const v = await workerVersion();
+    if (!mine || v !== mine) showUpdated();
   });
   /* The installed app usually resumes instead of relaunching, so also look
      for a new version whenever it comes back to the foreground. */
@@ -307,7 +319,7 @@ if ('serviceWorker' in navigator) {
     }
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
   });
 }
 

@@ -4,9 +4,14 @@
    network at all. Each launch (and each return to the foreground) then fetches
    the whole shell again in the background; only when every file has arrived is
    the cache swapped over, so a page never loads half old, half new modules.
-   If anything changed, open pages are told and offer a reload. */
+   If anything changed, open pages are told and offer a reload.
 
-const VERSION = 'brewlog-v76';
+   A launch, though, should open on the newest version, not on the old one
+   with an "updated" pill: it first asks the server which version is current
+   (about a second at most), and if that's newer, waits for the new files
+   before showing the page. Offline or slow, it opens the saved copy as before. */
+
+const VERSION = 'brewlog-v77';   // js/version.js says the same: a test holds them together
 const SHELL = `${VERSION}-shell`;
 
 const SHELL_FILES = [
@@ -15,6 +20,7 @@ const SHELL_FILES = [
   './manifest.json',
   './css/styles.css',
   './js/app.js',
+  './js/version.js',
   './js/boot.js',
   './js/idb.js',
   './js/search.js',
@@ -99,9 +105,9 @@ function sameBytes(a, b) {
    Cloudflare's login, which must not end up in the cache). */
 let refreshing = null;
 let lastRefresh = 0;
-function refreshShell() {
+function refreshShell({ force = false } = {}) {
   if (refreshing) return refreshing;
-  if (Date.now() - lastRefresh < 20000) return Promise.resolve();
+  if (!force && Date.now() - lastRefresh < 20000) return Promise.resolve();
   lastRefresh = Date.now();
   refreshing = (async () => {
     const fresh = await Promise.all(SHELL_FILES.map(async (u) => {
@@ -117,17 +123,36 @@ function refreshShell() {
     }
     if (!changed) return;
     await Promise.all(fresh.map(([u, res]) => cache.put(u, res)));
+    const vBuf = fresh.find(([u]) => u === './js/version.js')?.[2];
+    const version = vBuf ? versionIn(new TextDecoder().decode(vBuf)) : null;
     // look for a new sw.js now too, so both changes land before the reload
     self.registration.update().catch(() => {});
     const pages = await self.clients.matchAll({ type: 'window' });
-    pages.forEach(c => c.postMessage({ type: 'brewlog:updated' }));
+    pages.forEach(c => c.postMessage({ type: 'brewlog:updated', version }));
   })().catch(() => {}).finally(() => { refreshing = null; });
   return refreshing;
 }
 
 self.addEventListener('message', (e) => {
   if (e.data?.type === 'brewlog:check') e.waitUntil(refreshShell());
+  if (e.data?.type === 'brewlog:version') e.ports[0]?.postMessage(VERSION);
 });
+
+const versionIn = (text) => /BREWLOG_VERSION\s*=\s*'([^']+)'/.exec(text)?.[1] || null;
+const wait = (ms) => new Promise(r => setTimeout(r, ms));
+/** Does the saved copy already hold that version (a refresh brought it in)? */
+async function cachedIs(v) {
+  const hit = await caches.match('./js/version.js');
+  return !!hit && versionIn(await hit.text()) === v;
+}
+/** The version the server has now, or null when it can't say quickly. */
+async function serverVersion() {
+  try {
+    const res = await fetch('./js/version.js', { cache: 'no-store', redirect: 'manual' });
+    if (!res.ok || res.type !== 'basic' || res.redirected) return null;
+    return versionIn(await res.text());
+  } catch { return null; }
+}
 
 /* Network-first, for anything outside the shell list. */
 function networkFirst(request) {
@@ -169,8 +194,17 @@ self.addEventListener('fetch', (e) => {
     /* Signing in is "load the page through Cloudflare's login" (?signin=…):
        that one must really reach the network. */
     if (url.search || !SHELL_PATHS.has(url.pathname)) { e.respondWith(networkFirst(request)); return; }
-    e.respondWith(caches.match(request).then(hit => hit || networkFirst(request)));
     e.waitUntil(refreshShell());
+    e.respondWith((async () => {
+      const now = await Promise.race([serverVersion(), wait(1200).then(() => null)]);
+      if (now && now !== VERSION && !(await cachedIs(now))) {
+        // a new version: fetch it (even if a refresh just ran) and open on it
+        const got = refreshShell({ force: true });
+        e.waitUntil(got);
+        await Promise.race([got, wait(4000)]);
+      }
+      return (await caches.match(request)) || networkFirst(request);
+    })());
     return;
   }
 

@@ -126,6 +126,7 @@ is a poor fit for a public static site.
 index.html          app shell
 manifest.json       PWA manifest
 sw.js               service worker (app shell + map tile cache)
+js/version.js       the app's version; bump it with sw.js's VERSION on every deploy (launchfresh.mjs checks they match)
 server/             the API: server.mjs, access.mjs, import.mjs, Dockerfile
 css/styles.css      the whole theme
 js/

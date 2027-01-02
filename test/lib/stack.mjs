@@ -14,8 +14,12 @@ import { chromium } from 'playwright';
 export const BASE = process.env.BASE || 'http://bl-web:8080/';
 export const API = process.env.API || 'http://bl-api:8080';
 
-export async function stack(name, { headless = true } = {}) {
-  const browser = await chromium.launch({ headless });
+// sw: the test server is plain http, where browsers run no service worker unless told it's safe
+export async function stack(name, { headless = true, sw = false } = {}) {
+  // so a test's routes also see what the service worker fetches
+  if (sw) process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS = '1';
+  const browser = await chromium.launch({ headless, channel: sw ? 'chromium' : undefined,   // the headless shell ignores the flag
+    args: sw ? [`--unsafely-treat-insecure-origin-as-secure=${new URL(BASE).origin}`] : [] });
   const fails = [];
   const devices = [];
   // every test gets its own people, so tests can share one stack
