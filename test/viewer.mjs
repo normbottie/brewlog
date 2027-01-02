@@ -77,9 +77,32 @@ s = await state();
 check('swiping left moves to the next photo', s.count === '2 / 3' && s.top === '1', s);
 check('the deck re-shapes to the landscape photo', s.shape > 1.3 && Math.abs(s.deckShape - s.shape) < 0.05, s);
 await page.screenshot({ path: `${OUT}/viewer-2.png` });
-await swipe(180, 0);
+// halfway through a swipe back, the last photo is coming in from the left over the top one
+await page.mouse.move(box.x, box.y);
+await page.mouse.down();
+for (let i = 1; i <= 6; i++) await page.mouse.move(box.x + 120 * i / 6, box.y);
+await page.waitForTimeout(200);
+const mid = await page.evaluate(() => {
+  const cs = [...document.querySelectorAll('.pv .deck-card')];
+  const prev = cs[0], cur = cs[1];
+  return { prevLeft: prev.getBoundingClientRect().left, curLeft: cur.getBoundingClientRect().left,
+    prevOver: Number(prev.style.zIndex) > Number(cur.style.zIndex), curStill: cur.style.transform === '' };
+});
+await page.screenshot({ path: `${OUT}/viewer-back.png` });
+check('swiping back: the last photo follows the finger in from the left, on top', mid.prevLeft < mid.curLeft && mid.prevOver, mid);
+check('and the top photo stays put under it', mid.curStill, mid);
+for (let i = 1; i <= 6; i++) await page.mouse.move(box.x + 120 + 60 * i / 6, box.y);
+await page.mouse.up();
+await page.waitForTimeout(700);
 s = await state();
 check('swiping right brings the last one back', s.count === '1 / 3', s);
+// a short drag back changes nothing
+await swipe(40, 0);
+s = await state();
+check('a short drag back stays on the same photo', s.count === '1 / 3', s);
+const x = await page.$eval('.pv-close', b => { const r = b.getBoundingClientRect(), i = b.querySelector('svg').getBoundingClientRect();
+  return { dx: (i.left + i.width / 2) - (r.left + r.width / 2), dy: (i.top + i.height / 2) - (r.top + r.height / 2) }; });
+check('the × sits in the middle of its circle', Math.abs(x.dx) < 0.6 && Math.abs(x.dy) < 0.6, x);
 check('a swipe doesn’t close it', s.open, s);
 
 // swipe down to put it away

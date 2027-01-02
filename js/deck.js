@@ -34,15 +34,19 @@ export function bindDeck(deck, { start = 0 } = {}) {
     if (r) deck.style.setProperty('--ar', String(r));
   };
 
+  // one card where it sits in the stack (transition left as it is)
+  const one = (c) => {
+    const rel = (cards.indexOf(c) - top + n) % n;
+    c.style.zIndex = String(n - rel);
+    c.style.opacity = rel > 2 ? '0' : '1';
+    const [dx1, dx2] = mini ? [6, 11] : [14, 26];
+    c.style.transform = rel === 0 ? '' : `translateX(${rel === 1 ? dx1 : dx2}px) rotate(${rel === 1 ? 4 : 8}deg) scale(${rel === 1 ? 0.96 : 0.92})`;
+    c.setAttribute('aria-hidden', String(rel !== 0));
+  };
   const place = (animate = true) => {
-    cards.forEach((c, k) => {
-      const rel = (k - top + n) % n;
+    cards.forEach((c) => {
       c.style.transition = animate ? 'transform .28s var(--ease, ease), opacity .28s, scale .15s' : 'scale .15s';
-      c.style.zIndex = String(n - rel);
-      c.style.opacity = rel > 2 ? '0' : '1';
-      const [dx1, dx2] = mini ? [6, 11] : [14, 26];
-      c.style.transform = rel === 0 ? '' : `translateX(${rel === 1 ? dx1 : dx2}px) rotate(${rel === 1 ? 4 : 8}deg) scale(${rel === 1 ? 0.96 : 0.92})`;
-      c.setAttribute('aria-hidden', String(rel !== 0));
+      one(c);
     });
     if (count) count.textContent = `${top + 1} / ${n}`;
     if (viewer) shapeViewer();
@@ -80,27 +84,46 @@ export function bindDeck(deck, { start = 0 } = {}) {
     }
     if (!dragging) return;
     const c = cards[top];
-    c.style.transition = 'scale .15s';
-    c.style.transform = `translateX(${dx}px) rotate(${dx / 18}deg)`;
+    const prev = cards[(top - 1 + n) % n];
+    if (dx < 0) {                        // the top photo follows the finger away to the left
+      if (prev !== c) { prev.style.transition = 'none'; one(prev); }
+      c.style.transition = 'scale .15s';
+      c.style.transform = `translateX(${dx}px) rotate(${dx / 18}deg)`;
+    } else {                             // the last photo follows it back in from the left, where it went
+      c.style.transition = 'scale .15s';
+      c.style.transform = '';
+      const p = Math.min(1, dx / (deck.offsetWidth * 1.1));
+      // a short ease, so a photo that was showing behind the stack glides out rather than jumps
+      prev.style.transition = 'transform .12s linear, scale .15s';
+      prev.style.zIndex = String(n + 1);
+      prev.style.opacity = '1';
+      prev.style.transform = `translateX(${-deck.offsetWidth * 1.1 * (1 - p)}px) rotate(${-14 * (1 - p)}deg)`;
+    }
   });
   const end = () => {
     if (x0 === null) return;
     x0 = null;
     if (!dragging) return;
     swallow = true; setTimeout(() => { swallow = false; }, 0);
+    if (dx > 0 && dx < 60) {             // not far enough back: it goes out again to the left
+      if (n <= 3) { place(); return; }   // it shows behind the stack: straight back there
+      const prev = cards[(top - 1 + n) % n];
+      prev.style.transition = 'transform .2s ease-in';
+      prev.style.transform = `translateX(${-deck.offsetWidth * 1.1}px) rotate(-14deg)`;
+      setTimeout(() => place(false), 200);
+      return;
+    }
     if (Math.abs(dx) < 60) { place(); return; }
     if (dx < 0) {                        // away to the left: on to the next, this one to the back
       const c = cards[top];
       c.style.transition = 'transform .2s ease-in';
       c.style.transform = `translateX(${-deck.offsetWidth * 1.1}px) rotate(-14deg)`;
       setTimeout(() => { top = (top + 1) % n; place(); }, 190);
-    } else {                             // to the right: the last one comes back on top
+    } else {                             // to the right: the last one settles on top from where the finger left it
       top = (top - 1 + n) % n;
-      const c = cards[top];
-      c.style.transition = 'none';
-      c.style.zIndex = String(n + 1);
-      c.style.transform = `translateX(${deck.offsetWidth * 1.1}px) rotate(14deg)`;
-      requestAnimationFrame(() => requestAnimationFrame(() => place()));
+      cards[top].style.zIndex = String(n + 1);
+      place();
+      setTimeout(() => { cards[top].style.zIndex = String(n); }, 300);
     }
   };
   deck.addEventListener('pointerup', end);
@@ -119,7 +142,7 @@ export function photoViewer(photos, start = 0) {
   if (!photos.length) return;
   const n = photos.length;
   const node = h(`<div class="pv" role="dialog" aria-modal="true" aria-label="Photos">
-    <button type="button" class="pv-close" aria-label="Close">&times;</button>
+    <button type="button" class="pv-close" aria-label="Close"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg></button>
     <div class="fc-deck viewer" data-deck>
       ${photos.map((_, k) => `<div class="deck-card" data-k="${k}"><div class="deck-hit"><img alt="" draggable="false"></div></div>`).join('')}
       ${n > 1 ? '<div class="deck-count" aria-live="polite"></div>' : ''}
