@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bl-visits-'));
-const { db, migrateVisits, migrateVerdicts, migrateCafeMajority } = await import('../server/server.mjs');
+const { db, migrateVisits, migrateVisitNotes, migrateVerdicts, migrateCafeMajority } = await import('../server/server.mjs');
 
 const U = '11111111-1111-4111-8111-111111111111';
 const put = (id, data) => db.prepare('insert into rows (tbl, id, user_id, updated_at, data) values (?, ?, ?, ?, ?)')
@@ -16,7 +16,7 @@ const put = (id, data) => db.prepare('insert into rows (tbl, id, user_id, update
 const visits = () => db.prepare(`select data from rows where tbl = 'visits'`).all().map(r => JSON.parse(r.data));
 
 test('each rated or visited café gets exactly one visit, once', () => {
-  put('c-rated', { name: 'A', rating: 4, visited_on: '2026-05-06' });
+  put('c-rated', { name: 'A', rating: 4, visited_on: '2026-05-06', notes: 'Very creamy latte!' });
   put('c-dated', { name: 'B', rating: 0, visited_on: '2026-07-08' });
   put('c-stars', { name: 'C', rating: 3, visited_on: '' });
   put('c-want', { name: 'D', rating: 0, visited_on: '' });
@@ -31,10 +31,35 @@ test('each rated or visited café gets exactly one visit, once', () => {
   assert.equal(v['c-dated'].rating, 0);
   assert.equal(v['c-rated'].user_id, U);
   assert.deepEqual(v['c-rated'].photos, []);
+  assert.equal(v['c-rated'].notes, 'Very creamy latte!', 'the café’s note goes with its visit');
 
   put('c-later', { name: 'F', rating: 5, visited_on: '2026-09-09' });
   assert.equal(migrateVisits(), 0, 'runs only once');
   assert.equal(visits().length, 3);
+});
+
+test('visits moved over without their café’s note get it back, once', () => {
+  const putRow = (tbl, id, data) => db.prepare('insert into rows (tbl, id, user_id, updated_at, data) values (?, ?, ?, ?, ?)')
+    .run(tbl, id, U, '2026-01-01T00:00:00.000Z', JSON.stringify({ id, user_id: U, ...data }));
+  putRow('cafes', 'n-cafe', { name: 'Noted', notes: '  Primarily an eatery.  ' });
+  putRow('cafes', 'n-own', { name: 'Own note', notes: 'Café note' });
+  putRow('cafes', 'n-none', { name: 'No note' });
+  putRow('visits', 'n-v1', { cafe_id: 'n-cafe', migrated: true, notes: '' });
+  putRow('visits', 'n-v2', { cafe_id: 'n-own', migrated: true, notes: 'Typed again since' });
+  putRow('visits', 'n-v3', { cafe_id: 'n-cafe', notes: '' });              // a later visit of its own: not the café's
+  putRow('visits', 'n-v4', { cafe_id: 'n-none', migrated: true, notes: '' });
+  putRow('visits', 'n-v5', { cafe_id: 'n-cafe', migrated: true, notes: '', deleted: true });
+  assert.equal(migrateVisitNotes(), 1);
+  const v = Object.fromEntries(visits().map(x => [x.id, x]));
+  assert.equal(v['n-v1'].notes, 'Primarily an eatery.');
+  assert.ok(v['n-v1'].updated_at > '2026-01-01', 'stamped, so phones pull it');
+  assert.equal(v['n-v2'].notes, 'Typed again since', 'a note written since is kept');
+  assert.equal(v['n-v3'].notes, '');
+  assert.equal(v['n-v4'].notes, '');
+  assert.equal(v['n-v5'].notes, '');
+  const cafe = JSON.parse(db.prepare(`select data from rows where tbl = 'cafes' and id = 'n-cafe'`).get().data);
+  assert.equal(cafe.notes.trim(), 'Primarily an eatery.', 'the café keeps its copy');
+  assert.equal(migrateVisitNotes(), 0, 'only once');
 });
 
 test('stars become thumbs once, and the stars stay', () => {

@@ -142,12 +142,37 @@ export function migrateVisits() {
       const on = /^\d{4}-\d{2}-\d{2}$/.test(c.visited_on || '') ? c.visited_on : String(c.created_at || stamp()).slice(0, 10);
       const at = stamp();
       put.run(id, r.user_id, at, JSON.stringify({
-        id, user_id: r.user_id, cafe_id: r.id, visited_on: on, rating, notes: '', photos: [],
+        // the café's note was about that visit: it goes with it (the café keeps its copy)
+        id, user_id: r.user_id, cafe_id: r.id, visited_on: on, rating, notes: String(c.notes || ''), photos: [],
         migrated: true, created_at: `${on}T12:00:00.000Z`, updated_at: at, deleted: false,
       }));
       n++;
     }
     db.prepare(`insert into meta (k, v) values ('migrated:visits', ?)`).run(stamp());
+  });
+  return n;
+}
+
+/* migrateVisits first left the café's note on the café, so a visit that
+   showed its note in the feed showed none once it became its own row.
+   Once, give each of those visits the café's note (the café keeps it too). */
+export function migrateVisitNotes() {
+  if (db.prepare(`select 1 from meta where k = 'migrated:visit-notes'`).get()) return 0;
+  let n = 0;
+  tx(() => {
+    const cafe = db.prepare(`select data from rows where tbl = 'cafes' and id = ?`);
+    const put = db.prepare(`update rows set data = ?, updated_at = ? where tbl = 'visits' and id = ?`);
+    for (const r of db.prepare(`select id, data from rows where tbl = 'visits'`).all()) {
+      const v = JSON.parse(r.data);
+      if (!v.migrated || v.deleted || String(v.notes || '').trim()) continue;
+      const c = cafe.get(v.cafe_id);
+      const note = c ? String(JSON.parse(c.data).notes || '').trim() : '';
+      if (!note) continue;
+      const at = stamp();
+      put.run(JSON.stringify({ ...v, notes: note, updated_at: at }), at, r.id);
+      n++;
+    }
+    db.prepare(`insert into meta (k, v) values ('migrated:visit-notes', ?)`).run(stamp());
   });
   return n;
 }
@@ -1382,6 +1407,8 @@ export const server = http.createServer(async (req, res) => {
 if (process.argv[1] && import.meta.url.endsWith(path.basename(process.argv[1]))) {
   const moved = migrateVisits();
   if (moved) console.log(`[api] gave ${moved} cafés their first visit row`);
+  const noted = migrateVisitNotes();
+  if (noted) console.log(`[api] gave ${noted} visits the note their café held for them`);
   const thumbed = migrateVerdicts();
   if (thumbed) console.log(`[api] gave ${thumbed} cafés and visits a thumb for their stars`);
   const majority = migrateCafeMajority();
