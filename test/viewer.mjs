@@ -80,7 +80,14 @@ await page.screenshot({ path: `${OUT}/viewer-2.png` });
 // halfway through a swipe back, the last photo is coming in from the left over the top one
 await page.mouse.move(box.x, box.y);
 await page.mouse.down();
-for (let i = 1; i <= 6; i++) await page.mouse.move(box.x + 120 * i / 6, box.y);
+const lefts = [];
+for (let i = 1; i <= 6; i++) {
+  await page.mouse.move(box.x + 120 * i / 6, box.y);
+  lefts.push(await page.$eval('.pv .deck-card[data-k="0"]', c => [Math.round(c.getBoundingClientRect().left), getComputedStyle(c).transitionDuration]));
+}
+// each step the same distance as the finger's, with nothing easing behind it
+const steps = lefts.slice(2).map(([l], i) => l - lefts[i + 1][0]);
+check('swiping back: the photo keeps pace with the finger, no easing to stutter', lefts.every(([, d]) => /^0s/.test(d)) && steps.every(d => d > 0) && Math.max(...steps) - Math.min(...steps) <= 3, lefts);
 await page.waitForTimeout(200);
 const mid = await page.evaluate(() => {
   const cs = [...document.querySelectorAll('.pv .deck-card')];

@@ -93,10 +93,12 @@ export function bindDeck(deck, { start = 0 } = {}) {
       c.style.transition = 'scale .15s';
       c.style.transform = '';
       const p = Math.min(1, dx / (deck.offsetWidth * 1.1));
-      // a short ease, so a photo that was showing behind the stack glides out rather than jumps
-      prev.style.transition = 'transform .12s linear, scale .15s';
+      /* Exactly under the finger: any easing here restarts on every move and
+         the photo stutters after it. It fades in as it comes, so one that was
+         showing at the back of a small stack doesn't visibly jump out. */
+      prev.style.transition = 'none';
       prev.style.zIndex = String(n + 1);
-      prev.style.opacity = '1';
+      prev.style.opacity = String(Math.min(1, p * 5));
       prev.style.transform = `translateX(${-deck.offsetWidth * 1.1 * (1 - p)}px) rotate(${-14 * (1 - p)}deg)`;
     }
   });
