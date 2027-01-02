@@ -71,8 +71,13 @@ function brewRow(b) {
 
 /* When it happened: a visit's day, a brew's time, otherwise when it was posted. */
 function whenOf(card) {
-  if (card.kind === 'visit' && card.visit.visited_on) return new Date(`${card.visit.visited_on}T12:00:00`);
-  return card.kind === 'brews' ? card.happened : card.at;
+  return card.kind === 'visit' || card.kind === 'brews' ? card.happened : card.at;
+}
+/* The time beside the date, in the device's own clock (12 or 24 hour, as the
+   phone is set), unless the day is all we know. */
+function timeLabel(d) {
+  if (!d || isNaN(d) || d.untimed) return '';
+  return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
 function dayLabel(d, now = new Date()) {
   const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
@@ -311,7 +316,8 @@ export async function render(root, postKey = null) {
         <div class="fc-main">
           <header class="fc-head">${ownerBadge(members.get(c.user_id), { compact: true })}
             <span class="fc-line">${headline(c, who(c.user_id))}</span></header>
-          <div class="fc-sub2"><time datetime="${whenOf(c).toISOString()}">${esc(dayLabel(whenOf(c), now))}</time>${
+          <div class="fc-sub2"><time datetime="${whenOf(c).toISOString()}">${esc(dayLabel(whenOf(c), now))}${
+            timeLabel(whenOf(c)) ? ` <span class="fc-time">${esc(timeLabel(whenOf(c)))}</span>` : ''}</time>${
             part.rating ? `<span class="fc-dot" aria-hidden="true">·</span>${part.rating}` : ''}</div>
           ${part.text}
         </div>

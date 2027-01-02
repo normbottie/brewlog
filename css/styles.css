@@ -1614,6 +1614,7 @@ gmp-advanced-marker.area-marker:focus, gmp-advanced-marker.area-marker:focus-vis
 /* line two: when, then how it went */
 .fc-sub2 { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 6px; font-size: 13px; color: var(--text-faint); }
 .fc-sub2 .fc-dot { opacity: .7; }
+.fc-sub2 .fc-time { margin-left: 1px; white-space: nowrap; }
 .fc-sub2 .verdict-tag { font-size: 13px; }
 .fc-sub2 .fc-mix { gap: 9px; }
 .fc-want { color: var(--tan-bright); font-weight: 600; }

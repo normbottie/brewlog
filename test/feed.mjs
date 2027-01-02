@@ -76,3 +76,23 @@ test('order: posted vs when it happened', () => {
   const same = buildFeed({ cafes, visits: [{ ...visits[0], visited_on: '2026-12-30' }], order: 'happened' });
   assert.equal(same[0].happened.toISOString(), '2026-12-30T19:00:00.000Z');
 });
+
+/* The feed shows a time beside the date; a day logged after the fact has no
+   real time, so it must not show its noon placeholder as "12:00 PM". */
+test('only a real time is marked as one', () => {
+  const cafes = [{ id: 'c1', user_id: N, name: 'Ray', rating: 4, visited_on: '2026-12-01', created_at: '2026-11-01T00:00:00Z' }];
+  const visits = [
+    { id: 'same', user_id: N, cafe_id: 'c1', visited_on: '2026-12-20', created_at: '2026-12-20T14:05:00Z' },
+    { id: 'late', user_id: N, cafe_id: 'c1', visited_on: '2026-12-10', created_at: '2026-12-20T14:05:00Z' },
+  ];
+  const cards = buildFeed({ beans: [bean('a')], cafes, visits, brews: [
+    brew('a', '2026-12-30T13:00:00Z', { brewed_on: '2026-12-25' }),
+    brew('a', '2026-12-31T13:00:00Z')] });
+  const k = Object.fromEntries(cards.map(c => [c.key, c]));
+  assert.ok(!k['visit:same'].happened.untimed, 'logged the same day: its real time');
+  assert.equal(k['visit:same'].happened.getHours(), 9);   // 14:05Z in New York
+  assert.ok(k['visit:late'].happened.untimed, 'logged for another day: day only');
+  const [recent, backdated] = cards.filter(c => c.kind === 'brews').sort((x, y) => y.at - x.at);
+  assert.ok(!recent.at.untimed && backdated.at.untimed);
+  assert.ok(!k['bean:a'].at.untimed);
+});

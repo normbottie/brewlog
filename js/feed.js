@@ -12,12 +12,20 @@ const ESPRESSO = /espresso|ristretto|lungo|cortado|latte|cappuccino|flat white|m
 const pad = (n) => String(n).padStart(2, '0');
 export const localDayOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
+/* A day with no real time behind it (logged for another day): noon local, so
+   it sorts inside its day, marked so no one shows "12:00" as if it were true. */
+export function dayOnly(day) {
+  const d = new Date(`${day}T12:00:00`);
+  d.untimed = true;
+  return d;
+}
+
 /** When a brew happened: its created time, unless it was logged for another day. */
 export function brewTime(b) {
   const at = new Date(b.created_at || b.updated_at || 0);
   const day = b.brewed_on;
   if (day && /^\d{4}-\d{2}-\d{2}$/.test(day) && day !== localDayOf(at) && day !== (b.created_at || '').slice(0, 10)) {
-    return new Date(`${day}T12:00:00`);   // backdated: noon that day, local
+    return dayOnly(day);   // backdated: noon that day, local
   }
   return at;
 }
@@ -97,7 +105,7 @@ export function buildFeed({ beans = [], cafes = [], brews = [], visits = [], ord
     if (!cafe) continue;
     const at = v.migrated && v.visited_on ? new Date(`${v.visited_on}T12:00:00`) : new Date(v.created_at || 0);
     // the visit's day, at the time it was logged if that was the same day
-    const happened = !v.visited_on || (!isNaN(at) && v.visited_on === localDayOf(at)) ? at : new Date(`${v.visited_on}T12:00:00`);
+    const happened = !v.visited_on || (!isNaN(at) && v.visited_on === localDayOf(at)) ? at : dayOnly(v.visited_on);
     cards.push({ key: `visit:${v.id}`, kind: 'visit', user_id: v.user_id, at, happened, visit: v, cafe });
   }
 
