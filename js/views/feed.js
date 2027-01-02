@@ -264,8 +264,8 @@ export async function render(root, postKey = null) {
       <div class="sub">${others ? 'What everyone’s been drinking' : 'What you’ve been drinking'}</div></div></div>
     <div class="view">
       <div class="scope-toggle feed-order" data-order role="group" aria-label="Order">
-        <button data-o="posted" aria-pressed="${state.order === 'posted'}">Newest posts</button>
-        <button data-o="happened" aria-pressed="${state.order === 'happened'}">When it happened</button>
+        <button data-o="posted" aria-pressed="${state.order === 'posted'}">Latest</button>
+        <button data-o="happened" aria-pressed="${state.order === 'happened'}">Timeline</button>
       </div>
       <div data-pushask></div>
       <div data-list></div>
