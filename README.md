@@ -152,7 +152,7 @@ Unit tests (no browser) run in a Node container:
 ```bash
 docker run --rm -v "$PWD":/w -w /w node:24-alpine node --test \
   test/postnotify.mjs test/hearts.mjs test/visits.mjs test/feed.mjs test/internal.mjs \
-  test/exif.mjs test/placescap.mjs test/searchfold.mjs test/cluster.mjs
+  test/exif.mjs test/placescap.mjs test/searchfold.mjs test/cluster.mjs test/shotchart.mjs
 ```
 
 Browser tests run against a real, throwaway stack: the API (with

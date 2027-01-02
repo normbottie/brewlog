@@ -12,8 +12,29 @@ const niceMax = (v, steps) => {
   return Math.ceil(v / 10) * 10;
 };
 
+/* When the pull stops, the machine vents the group and the pressure falls to
+   nothing in a moment. That isn't part of the shot, so leave it off: cut
+   the samples after pressure last stood at half its peak, if they all come
+   within a couple of seconds. A shot that tapers off slowly on purpose
+   (a lever profile, a decline) keeps its whole curve. */
+const RELEASE_S = 2.5;
+export function withoutRelease(shot) {
+  const t = shot?.t, p = shot?.p;
+  if (!Array.isArray(t) || !Array.isArray(p) || t.length < 3) return shot;
+  const peak = Math.max(0, ...p.filter(Number.isFinite));
+  if (!peak) return shot;
+  let k = -1;
+  for (let i = p.length - 1; i >= 0; i--) if (Number.isFinite(p[i]) && p[i] >= peak / 2) { k = i; break; }
+  if (k < 1 || k >= t.length - 1 || !Number.isFinite(t[k])) return shot;
+  const tail = t.slice(k + 1).filter(Number.isFinite);
+  if (!tail.length || Math.max(...tail) - t[k] > RELEASE_S) return shot;
+  const cut = (a) => Array.isArray(a) ? a.slice(0, k + 1) : a;
+  return { ...shot, t: cut(t), p: cut(p), w: cut(shot.w) };
+}
+
 /** SVG markup for a shot, or '' when there is nothing to draw. */
 export function shotChart(shot) {
+  shot = withoutRelease(shot);
   const t = shot?.t;
   if (!Array.isArray(t) || t.length < 2) return '';
   const tMax = Math.max(1, Math.ceil(Math.max(...t, shot.seconds || 0) / 5) * 5);
@@ -71,13 +92,15 @@ export function shotChart(shot) {
     <path d="${path(p, yP)}" class="sc-line sc-p"/>
     ${labels}
   </svg>
-  <div class="sc-key"><span class="sc-p">━ pressure (bar)</span><span class="sc-w">┅ weight (g, 0–${wMax})</span></div>`;
+  <div class="sc-key"><span class="sc-p">━ pressure (bar)</span>${
+    iw >= 0 ? `<span class="sc-w">┅ weight (g, 0–${wMax})</span>` : ''}</div>`;
 }
 
 /* A small graph of a shot for the feed, where a photo would go: pressure
    (solid, with a soft fill) and weight (dashed) over time, peak and time
    written underneath so it reads without the axes. */
 export function shotSpark(shot) {
+  shot = withoutRelease(shot);
   const t = shot?.t;
   if (!Array.isArray(t) || t.length < 2) return '';
   const W = 120, H = 92, P = 6;
