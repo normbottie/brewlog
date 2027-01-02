@@ -4,7 +4,7 @@
 import {
   listBeans, listCafes, allVisits, membersById, sharingMembers, beanImageURL, brewImageURL,
   visitPhotoURL, ratedOf, AXES, BREW_VERDICTS, heartsByCard, toggleHeart, verdictOf,
-  commentsByCard, addComment, removeComment,
+  commentsByCard, addComment, removeComment, sync,
 } from '../store.js';
 import { idb } from '../idb.js';
 import { userId } from '../auth.js';
@@ -237,6 +237,7 @@ function restoreScroll() {
 const drafts = new Map();   // card key -> unsent comment, kept across redraws
 export const postHash = (key) => `#/post/${encodeURIComponent(key)}`;
 
+const looked = new Map();   // post → when this phone last synced to look for it
 export async function render(root, postKey = null) {
   const [beans, cafes, brews, visits] = await Promise.all([
     listBeans({ shared: true }), listCafes({ shared: true }), idb.all('brews'), allVisits(),
@@ -285,6 +286,21 @@ export async function render(root, postKey = null) {
   });
 
   if (postKey && !cards.length) {
+    list.dataset.missing = '';
+    /* Opened from a notification, the post is often newer than this phone's
+       last sync: fetch before saying it's gone. */
+    if (!(Date.now() - (looked.get(postKey) || 0) < 60e3)) {
+      looked.set(postKey, Date.now());
+      list.innerHTML = empty('drop', 'Getting the post…', 'Checking for new posts.');
+      root.appendChild(view);
+      (async () => {
+        for (let i = 0; i < 10 && !(await sync().catch(() => false)) && navigator.onLine; i++) {
+          await new Promise(r => setTimeout(r, 1000));   // a sync already under way: wait for it
+        }
+        if (location.hash === postHash(postKey)) document.dispatchEvent(new CustomEvent('brewlog:data'));
+      })();
+      return { destroy() {} };
+    }
     list.innerHTML = empty('drop', 'Post not found', 'It may have been deleted, or it’s no longer shared with you.');
     root.appendChild(view);
     return { destroy() {} };

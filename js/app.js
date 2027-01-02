@@ -195,8 +195,11 @@ document.addEventListener('brewlog:navigate', e => { location.hash = e.detail; }
 /* Re-render when a sync brings in new rows. Detail screens are included —
    otherwise an open bean kept showing whatever photo it had at first paint.
    Editors are deliberately excluded: a redraw would discard the edit. */
-const REFRESHABLE = /^#\/(beans\/?|cafes\/?|feed\/?|bean\/[^/]+|cafe\/[^/]+|brew\/[^/]+|roaster\/[^/]+)$/;
+const REFRESHABLE = /^#\/(beans\/?|cafes\/?|feed\/?|bean\/[^/]+|cafe\/[^/]+|brew\/[^/]+|roaster\/[^/]+|post\/[^/]+)$/;
 document.addEventListener('brewlog:data', () => {
+  /* A post page only while it's waiting for a post this phone didn't have yet:
+     otherwise a redraw would jump to the top and drop a comment being written. */
+  if (location.hash.startsWith('#/post/') && !document.querySelector('#app [data-missing]')) return;
   if (REFRESHABLE.test(location.hash || '#/feed')) route();
 });
 
