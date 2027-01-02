@@ -356,22 +356,37 @@ if ('serviceWorker' in navigator) {
   /* It also sticks part-way up the screen after scrolling. Once things are
      still (scrolling stopped, finger up, a page drawn), check the bar sits on
      the bottom edge and put it back if it doesn't. */
-  const offBottom = () => {
+  // how far the bar is from where it belongs, in px (0 when it's fine or not showing)
+  const offBy = () => {
     const tb = document.getElementById('tabbar');
-    if (!tb || tb.hidden || getComputedStyle(tb).visibility === 'hidden') return false;
-    if (document.body.classList.contains('side-bar')) return false;   // standing in the side column
+    if (!tb || tb.hidden || getComputedStyle(tb).visibility === 'hidden') return 0;
+    if (document.body.classList.contains('side-bar')) return 0;   // standing in the side column
     const vh = window.visualViewport ? window.visualViewport.height + window.visualViewport.offsetTop : window.innerHeight;
     // where its own `bottom` puts it (on the bottom edge on phones, floating above it on wider screens)
     const want = vh - (parseFloat(getComputedStyle(tb).bottom) || 0);
-    return Math.abs(tb.getBoundingClientRect().bottom - want) > 6;
+    const d = want - tb.getBoundingClientRect().bottom;
+    return Math.abs(d) > 6 ? d : 0;
   };
+  const offBottom = () => offBy() !== 0;
+  /* Each step is stronger than the last; stop as soon as the bar is back.
+     None of them paint in between, so the bar never flickers. */
   const repair = () => {
-    if (touching || !offBottom()) return;
+    if (touching) return;
     const tb = document.getElementById('tabbar');
+    if (!tb) return;
+    tb.style.translate = '';         // a last-resort shift from before: check afresh without it
+    if (!offBottom()) return;
     tb.style.display = 'none';
     void tb.offsetHeight;            // drop it from layout and bring it back
     tb.style.display = '';
-    if (offBottom()) { window.scrollBy(0, 1); window.scrollBy(0, -1); }
+    if (!offBottom()) return;
+    tb.parentNode.insertBefore(tb, tb.nextSibling);   // re-attached: iOS builds its fixed layer anew
+    void tb.offsetHeight;
+    if (!offBottom()) return;
+    window.scrollBy(0, 1); window.scrollBy(0, -1);
+    const d = offBy();
+    // iOS still has it in the wrong place: move it onto the bottom edge ourselves
+    if (d) tb.style.translate = `0 ${d}px`;
   };
   let still = null;
   const soon = (ms = 160) => { clearTimeout(still); still = setTimeout(repair, ms); };
