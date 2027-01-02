@@ -374,7 +374,7 @@ function upsertRows(me, table, body) {
          and off shouldn't be a way to spam someone. */
       const first = !existing && !row.deleted && !db.prepare(`select data from rows where tbl = 'hearts' and user_id = ? and id != ?`)
         .all(owner, row.id).some(r => JSON.parse(r.data).card === row.card);
-      if (first && row.card_owner !== owner) notifyHeart(owner, row).catch(err => console.error('[push]', err.message));
+      if (first && row.card_owner !== owner) queueHeart(owner, row);
     }
   }
   if (table === 'comments') {
@@ -515,14 +515,14 @@ const STACK_GAP_MS = 3 * 3600 * 1000;        // as js/feed.js: brews this close 
 const LEGACY_NOTE = 'Tasting notes from the bag, before ratings moved to brews.';
 const ESPRESSO = /espresso|ristretto|lungo|cortado|latte|cappuccino|flat white|macchiato|americano/i;
 const postTimers = new Map();
-/* One new-post ping per poster per person every few hours: the rest wait in the feed. */
+/* A held post is sent later, in one push with the others: see flushPosts. */
 /* Per poster, per person told: any post at most once every 6 hours, and a
    brew at most once a day. Kept in meta so a restart doesn't reset them. */
 const POST_QUIET_MS = 6 * 3600 * 1000;
 const BREW_QUIET_MS = 24 * 3600 * 1000;
 const lastPing = (k) => Number(db.prepare('select v from meta where k = ?').get(k)?.v ?? -Infinity);
 const setPing = (k, ms) => db.prepare('insert into meta (k, v) values (?, ?) on conflict (k) do update set v = excluded.v').run(k, String(ms));
-export const resetPostQuiet = () => db.prepare(`delete from meta where k like 'ping:%'`).run();
+export const resetPostQuiet = () => db.prepare(`delete from meta where k like 'ping:%' or k like 'pend:%'`).run();
 function queuePost(table, id) {
   const key = `${table}:${id}`;
   if (postTimers.has(key) || !(POST_DELAY_MS >= 0)) return;
@@ -586,25 +586,70 @@ export function postNews(table, id, now = Date.now()) {
   return null;
 }
 
-export async function notifyPost(table, id, { fetchImpl, now = Date.now() } = {}) {
+/* Posts gather for each (reader, poster) pair before anything is sent: a
+   burst of posts becomes one push, headlined by the most interesting of them
+   ("Norm went to Ray’s and 2 more"). A post inside the 6-hour quiet window is
+   held, not dropped, and goes out in the next window's push. Stored in meta,
+   so a restart keeps them. */
+const POST_GATHER_MS = Number(process.env.BREWLOG_POST_GATHER_MS ?? 10 * 60 * 1000);
+// a visit or a new bag beats a brew, and a want-to-go save only headlines when nothing else was posted
+const POST_RANK = { visit: 3, bean: 3, brews: 2, wish: 1 };
+const getPend = (k) => { const v = db.prepare('select v from meta where k = ?').get(`pend:${k}`)?.v; return v ? JSON.parse(v) : null; };
+const setPend = (k, p) => db.prepare('insert into meta (k, v) values (?, ?) on conflict (k) do update set v = excluded.v').run(`pend:${k}`, JSON.stringify(p));
+const dropPend = (k) => db.prepare('delete from meta where k = ?').run(`pend:${k}`);
+const readerOf = (uid) => {
+  const u = db.prepare('select approved, is_admin from profiles where user_id = ?').get(uid);
+  return { id: uid, admin: !!u?.is_admin, approved: !!(u?.approved || u?.is_admin) };
+};
+
+/** Is a held post still worth telling? Gone posts are dropped, and a want-to-go café visited since is the visit's news. */
+function stillNews(item) {
+  const c = cardRow(item.card);
+  if (!c) return false;
+  if (c.kind !== 'wish') return true;
+  const id = item.card.slice(5);
+  return !db.prepare(`select data from rows where tbl = 'visits' and user_id = ?`).all(c.owner)
+    .some(v => { const x = JSON.parse(v.data); return x.cafe_id === id && !x.deleted; });
+}
+
+/** Adds a new post to each reader's waiting push, then sends whatever is due. */
+export async function notifyPost(table, id, { fetchImpl, now = Date.now(), gather = POST_GATHER_MS } = {}) {
   const news = postNews(table, id, now);
-  if (!news) return 0;
+  if (!news) return flushPosts({ fetchImpl, now });
   if (table === 'brews') db.prepare('insert or ignore into meta (k, v) values (?, ?)').run(`notified:${news.card}`, stamp());
-  const only = 'posts = 1';   // brews too: every kind of post is treated the same
   const shared = sharers();
-  const people = db.prepare(`select distinct user_id from push_subs where ${only} and user_id != ?`).all(news.owner);
-  let sent = 0;
+  const people = db.prepare(`select distinct user_id from push_subs where posts = 1 and user_id != ?`).all(news.owner);
   for (const { user_id: uid } of people) {
-    const u = db.prepare('select approved, is_admin from profiles where user_id = ?').get(uid);
-    const meLike = { id: uid, admin: !!u?.is_admin, approved: !!(u?.approved || u?.is_admin) };
-    if (!canRead(meLike, news.owner, shared)) continue;
+    if (!canRead(readerOf(uid), news.owner, shared)) continue;
     const k = `${uid}|${news.owner}`;
-    if (now - lastPing(`ping:post:${k}`) < POST_QUIET_MS) continue;
-    if (table === 'brews' && now - lastPing(`ping:brew:${k}`) < BREW_QUIET_MS) continue;
+    const p = getPend(k) || { uid, owner: news.owner, due: Math.max(now + gather, lastPing(`ping:post:${k}`) + POST_QUIET_MS), items: [] };
+    if (p.items.some(x => x.card === news.card)) continue;
+    p.items.push({ card: news.card, kind: news.card.split(':')[0], text: news.text, at: now });
+    setPend(k, p);
+  }
+  return flushPosts({ fetchImpl, now });
+}
+
+/** Sends every waiting push that is due: one per reader and poster. */
+export async function flushPosts({ fetchImpl, now = Date.now() } = {}) {
+  const due = db.prepare(`select k, v from meta where k like 'pend:%'`).all()
+    .map(r => ({ k: r.k.slice(5), p: JSON.parse(r.v) })).filter(x => x.p.due <= now);
+  const shared = sharers();
+  let sent = 0;
+  for (const { k, p } of due) {
+    dropPend(k);
+    if (!canRead(readerOf(p.uid), p.owner, shared)) continue;
+    const items = p.items.filter(stillNews);
+    // a brew only headlines once a day; otherwise it is one of the "more"
+    const brewOK = now - lastPing(`ping:brew:${k}`) >= BREW_QUIET_MS;
+    const head = items.filter(x => x.kind !== 'brews' || brewOK)
+      .sort((x, y) => POST_RANK[y.kind] - POST_RANK[x.kind] || y.at - x.at)[0];
+    if (!head) continue;
     setPing(`ping:post:${k}`, now);
-    if (table === 'brews') setPing(`ping:brew:${k}`, now);
-    sent += await pushTo([uid], { title: 'Brewlog', body: news.text, tag: `post:${news.card}`, url: postURL(news.card) },
-      fetchImpl, only);
+    if (head.kind === 'brews') setPing(`ping:brew:${k}`, now);
+    const more = items.length - 1;
+    sent += await pushTo([p.uid], { title: 'Brewlog', body: more ? `${head.text} and ${more} more` : head.text,
+      tag: `post:${head.card}`, url: postURL(head.card) }, fetchImpl, 'posts = 1');
   }
   return sent;
 }
@@ -616,6 +661,42 @@ export async function notifyHeart(fromId, row, { fetchImpl } = {}) {
   const from = getProfile(fromId)?.display_name || 'Someone';
   const data = { title: 'Brewlog', body: `${from} ❤️ ${cardWords(c)}`, tag: `heart:${row.card}`, url: postURL(row.card) };
   return pushTo([c.owner], data, fetchImpl);
+}
+
+/* Likes wait a minute, so someone scrolling back and liking several posts
+   sends one push ("Micah liked 3 of your posts"). Each new like restarts the
+   wait, up to 3 minutes from the first. A like taken back meanwhile is dropped. */
+const HEART_GATHER_MS = Number(process.env.BREWLOG_HEART_GATHER_MS ?? 60 * 1000);
+const HEART_MAX_MS = 3 * 60 * 1000;
+const heartPend = new Map();
+function queueHeart(fromId, row) {
+  const k = `${row.card_owner}|${fromId}`;
+  const p = heartPend.get(k) || { owner: row.card_owner, from: fromId, cards: new Set(), first: Date.now(), timer: null };
+  p.cards.add(row.card);
+  heartPend.set(k, p);
+  clearTimeout(p.timer);
+  if (!(HEART_GATHER_MS >= 0)) return;   // the tests send with flushHearts
+  const wait = Math.max(0, Math.min(HEART_GATHER_MS, p.first + HEART_MAX_MS - Date.now()));
+  p.timer = setTimeout(() => sendHearts(k).catch(err => console.error('[push]', err.message)), wait).unref();
+}
+async function sendHearts(k, fetchImpl) {
+  const p = heartPend.get(k);
+  heartPend.delete(k);
+  if (!p) return 0;
+  clearTimeout(p.timer);
+  const live = db.prepare(`select data from rows where tbl = 'hearts' and user_id = ?`).all(p.from)
+    .map(r => JSON.parse(r.data)).filter(h => !h.deleted).map(h => h.card);
+  const cards = [...p.cards].filter(card => live.includes(card) && cardRow(card)?.owner === p.owner);
+  if (cards.length === 1) return notifyHeart(p.from, { card: cards[0] }, { fetchImpl });
+  if (!cards.length) return 0;
+  const from = getProfile(p.from)?.display_name || 'Someone';
+  return pushTo([p.owner], { title: 'Brewlog', body: `${from} liked ${cards.length} of your posts`,
+    tag: `hearts:${p.from}`, url: '#/feed' }, fetchImpl);
+}
+export async function flushHearts({ fetchImpl } = {}) {
+  let sent = 0;
+  for (const k of [...heartPend.keys()]) sent += await sendHearts(k, fetchImpl);
+  return sent;
 }
 
 /* The server POSTs to whatever endpoint a device subscribes with, so only
@@ -1312,6 +1393,9 @@ if (process.argv[1] && import.meta.url.endsWith(path.basename(process.argv[1])))
     internalServer.listen(INTERNAL_PORT, () => console.log(`[internal] service API on :${INTERNAL_PORT}`));
   }
   const stop = () => { internalServer.close(); server.close(() => { db.close(); process.exit(0); }); };
+  // held post pushes go out when their window opens
+  setInterval(() => flushPosts().catch(err => console.error('[push]', err.message)), 60 * 1000).unref();
+  flushPosts().catch(err => console.error('[push]', err.message));
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
 }

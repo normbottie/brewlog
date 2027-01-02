@@ -10,7 +10,8 @@ import path from 'node:path';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bl-hearts-'));
 process.env.DATA_DIR = dir;
 process.env.BREWLOG_DEV_IDENTITY = '1';
-const { db, server, notifyHeart, pushLog } = await import('../server/server.mjs');
+process.env.BREWLOG_HEART_GATHER_MS = '-1';   // no timers: the test sends with flushHearts
+const { db, server, notifyHeart, flushHearts, pushLog } = await import('../server/server.mjs');
 const { encrypt, vapidKeys } = await import('../server/push.mjs');
 
 let base;
@@ -70,6 +71,7 @@ test('a heart on a card you cannot see stays hidden from you', async () => {
 
 test('a like notifies the post’s owner only the first time, on any device; own likes never', async () => {
   await norm('POST', '/rest/v1/beans', [{ id: 'bean-l', name: 'Liked once', roaster: 'Ray' }]);
+  await flushHearts();   // likes from the tests before
   pushLog.length = 0;
   await micah('POST', '/rest/v1/hearts', [{ id: 'hl1', card: 'bean:bean-l' }]);
   await micah('POST', '/rest/v1/hearts', [{ id: 'hl1', deleted: true }]);
@@ -77,10 +79,28 @@ test('a like notifies the post’s owner only the first time, on any device; own
   await micah('POST', '/rest/v1/hearts', [{ id: 'hl1', deleted: true }]);
   await micah('POST', '/rest/v1/hearts', [{ id: 'hl2', card: 'bean:bean-l' }]);  // again from another device: quiet
   await norm('POST', '/rest/v1/hearts', [{ id: 'hl3', card: 'bean:bean-l' }]);   // own post
-  await new Promise(r => setTimeout(r, 50));
+  await flushHearts();
   assert.equal(pushLog.length, 1);
   assert.equal(pushLog[0].to, N);
   assert.match(pushLog[0].data.body, /^Micah ❤️ your new bag “Liked once”$/);
+});
+
+test('a run of likes is one push; a like taken back before it goes is dropped', async () => {
+  await norm('POST', '/rest/v1/beans', [{ id: 'hg1', name: 'One', roaster: 'Ray' }, { id: 'hg2', name: 'Two', roaster: 'Ray' },
+    { id: 'hg3', name: 'Three', roaster: 'Ray' }, { id: 'hg4', name: 'Four', roaster: 'Ray' }]);
+  pushLog.length = 0;
+  for (const n of [1, 2, 3, 4]) await micah('POST', '/rest/v1/hearts', [{ id: `hgh${n}`, card: `bean:hg${n}` }]);
+  await micah('POST', '/rest/v1/hearts', [{ id: 'hgh4', deleted: true }]);
+  await flushHearts();
+  assert.equal(pushLog.length, 1);
+  assert.equal(pushLog[0].data.body, 'Micah liked 3 of your posts');
+  assert.equal(pushLog[0].data.url, '#/feed');
+  pushLog.length = 0;
+  await norm('POST', '/rest/v1/beans', [{ id: 'hg5', name: 'Five', roaster: 'Ray' }]);
+  await micah('POST', '/rest/v1/hearts', [{ id: 'hgh5', card: 'bean:hg5' }]);
+  await micah('POST', '/rest/v1/hearts', [{ id: 'hgh5', deleted: true }]);
+  await flushHearts();
+  assert.equal(pushLog.length, 0, 'liked and unliked: nothing');
 });
 
 test('comments: readable like hearts, text required and fixed once written, delete only', async () => {

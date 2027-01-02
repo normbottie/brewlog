@@ -10,7 +10,8 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bl-posts-'));
 process.env.DATA_DIR = dir;
 process.env.BREWLOG_DEV_IDENTITY = '1';
 process.env.BREWLOG_POST_NOTIFY_MS = '-1';   // no timers: the test calls notifyPost itself
-const { db, server, notifyPost, pushLog, resetPostQuiet } = await import('../server/server.mjs');
+process.env.BREWLOG_POST_GATHER_MS = '0';    // and sends at once unless a test asks to gather
+const { db, server, notifyPost, flushPosts, pushLog, resetPostQuiet } = await import('../server/server.mjs');
 
 let base;
 const as = (email) => async (method, p, body) => {
@@ -89,10 +90,11 @@ test('opting in per device, and the wording of each kind of post', async () => {
   // any post: once every 6 hours per poster; a brew: once a day
   await norm('POST', '/rest/v1/beans', [{ id: 'b3', name: 'Colombia', roaster: 'Ray' }, { id: 'b4', name: 'Brazil', roaster: 'Ray' }]);
   assert.equal((await sentTo('beans', 'b3')).length, 2);
-  assert.deepEqual(await sentTo('beans', 'b4', true), [], 'too soon after the last one');
+  assert.deepEqual(await sentTo('beans', 'b4', true), [], 'too soon after the last one: held');
   pushLog.length = 0;
   assert.equal(await notifyPost('beans', 'b4', { fetchImpl, now: Date.now() + 5.9 * 3600e3 }), 0, 'still within 6 hours');
-  assert.ok(await notifyPost('beans', 'b4', { fetchImpl, now: Date.now() + 6.1 * 3600e3 }) > 0, 'fine again 6 hours on');
+  assert.ok(await flushPosts({ fetchImpl, now: Date.now() + 6.1 * 3600e3 }) > 0, 'the held post goes out 6 hours on');
+  assert.equal(pushLog.find(x => x.to === M).data.body, 'Norm opened a new bag of Brazil');
 
   resetPostQuiet();
   await norm('POST', '/rest/v1/brews', [
@@ -106,6 +108,50 @@ test('opting in per device, and the wording of each kind of post', async () => {
   await micah('POST', '/functions/v1/push/subscribe', { sub: mSub, posts: false });
   await norm('POST', '/rest/v1/beans', [{ id: 'b2', name: 'Peru', roaster: 'Ray' }]);
   assert.deepEqual(await sentTo('beans', 'b2'), [Q], 'turned off again');
+});
+
+test('a burst is one push headlined by the best post; later posts are held, not dropped', async () => {
+  await micah('POST', '/functions/v1/push/subscribe', { sub: subFor('micah-2'), posts: true });
+  resetPostQuiet();
+  const t0 = Date.now(), G = { fetchImpl, gather: 10 * 60e3 };
+  await norm('POST', '/rest/v1/cafes', [{ id: 'dg-w', name: 'Someday Café' }, { id: 'dg-c', name: 'Ray’s Annex' }]);
+  await norm('POST', '/rest/v1/beans', [{ id: 'dg-b', name: 'Guji', roaster: 'Ray' }, { id: 'dg-b2', name: 'Huila', roaster: 'Ray' },
+    { id: 'dg-b3', name: 'Gone Soon', roaster: 'Ray' }]);
+  pushLog.length = 0;
+  assert.equal(await notifyPost('cafes', 'dg-w', { ...G, now: t0 }), 0, 'gathering');
+  await norm('POST', '/rest/v1/visits', [{ id: 'dg-v', cafe_id: 'dg-c', verdict: 'up' }]);
+  assert.equal(await notifyPost('visits', 'dg-v', { ...G, now: t0 + 60e3 }), 0);
+  assert.equal(await notifyPost('beans', 'dg-b', { ...G, now: t0 + 120e3 }), 0);
+  assert.equal(await notifyPost('beans', 'dg-b', { ...G, now: t0 + 130e3 }), 0, 'the same post twice counts once');
+  assert.equal(await flushPosts({ fetchImpl, now: t0 + 9 * 60e3 }), 0, 'not yet');
+  await flushPosts({ fetchImpl, now: t0 + 10 * 60e3 });
+  const toM = pushLog.filter(x => x.to === M);
+  assert.equal(toM.length, 1, 'one push');
+  assert.equal(toM[0].data.body, 'Norm opened a new bag of Guji and 2 more', 'a new bag or visit beats a want-to-go; the latest wins a tie');
+  assert.equal(toM[0].data.url, '#/post/bean%3Adg-b');
+
+  pushLog.length = 0;
+  await notifyPost('beans', 'dg-b2', { ...G, now: t0 + 3600e3 });
+  await notifyPost('beans', 'dg-b3', { ...G, now: t0 + 2 * 3600e3 });
+  await norm('POST', '/rest/v1/beans', [{ id: 'dg-b3', deleted: true }]);
+  assert.equal(await flushPosts({ fetchImpl, now: t0 + 6 * 3600e3 }), 0, 'held until 6 hours after the last push');
+  await flushPosts({ fetchImpl, now: t0 + 6.2 * 3600e3 });
+  assert.equal(pushLog.find(x => x.to === M).data.body, 'Norm opened a new bag of Huila', 'a deleted post drops out');
+
+  resetPostQuiet();
+  pushLog.length = 0;
+  await norm('POST', '/rest/v1/cafes', [{ id: 'dg-w2', name: 'Maybe Place' }]);
+  await notifyPost('cafes', 'dg-w2', { fetchImpl });
+  assert.equal(pushLog.find(x => x.to === M).data.body, 'Norm wants to go to Maybe Place', 'a want-to-go alone still headlines');
+
+  resetPostQuiet();
+  pushLog.length = 0;
+  await norm('POST', '/rest/v1/cafes', [{ id: 'dg-w3', name: 'Soon Visited' }]);
+  await notifyPost('cafes', 'dg-w3', { ...G, now: t0 });
+  await norm('POST', '/rest/v1/visits', [{ id: 'dg-v3', cafe_id: 'dg-w3', verdict: 'up' }]);
+  await notifyPost('visits', 'dg-v3', { ...G, now: t0 + 60e3 });
+  await flushPosts({ fetchImpl, now: t0 + 20 * 60e3 });
+  assert.equal(pushLog.find(x => x.to === M).data.body, 'Norm went to Soon Visited', 'a want-to-go visited meanwhile is the visit’s news');
 });
 
 test('found by trying to break it: deleted posts, push addresses, huge rows', async () => {
