@@ -630,7 +630,8 @@ export async function saveVisit(visit, added = []) {
     const pid = uid().replace(/-/g, '').slice(0, 10);
     await putBlob(visitPhotoKey(visit.id, pid, 'thumb'), p.thumb);
     if (p.full) await putBlob(visitPhotoKey(visit.id, pid, 'full'), p.full);
-    photos.push({ id: pid });
+    // when the photo was taken, if it says: the feed shows it as the visit's time
+    photos.push(p.takenAt ? { id: pid, taken_at: p.takenAt } : { id: pid });
   }
   visit.photos = photos;
   if (photos.some(p => !p.thumb_url)) visit._imgDirty = true;

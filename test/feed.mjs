@@ -96,3 +96,28 @@ test('only a real time is marked as one', () => {
   assert.ok(!recent.at.untimed && backdated.at.untimed);
   assert.ok(!k['bean:a'].at.untimed);
 });
+
+test('a photo’s taken time is the post’s time, on its own day', () => {
+  const cafes = [{ id: 'c1', user_id: N, name: 'Ray', rating: 4, visited_on: '2026-12-01', created_at: '2026-11-01T00:00:00Z' }];
+  const visits = [
+    // logged days later, photos say 8:10 and 9:30 that morning: the first one counts
+    { id: 'shot', user_id: N, cafe_id: 'c1', visited_on: '2026-12-10', created_at: '2026-12-20T14:05:00Z',
+      photos: [{ id: 'p2', taken_at: '2026-12-10T14:30:00Z' }, { id: 'p1', taken_at: '2026-12-10T13:10:00Z' }, { id: 'p3' }] },
+    // the date was changed after: the photo's time no longer applies
+    { id: 'moved', user_id: N, cafe_id: 'c1', visited_on: '2026-12-11', created_at: '2026-12-20T14:05:00Z',
+      photos: [{ id: 'p4', taken_at: '2026-12-10T13:10:00Z' }] },
+    // carried over from the old café rows: a day, no time
+    { id: 'old', user_id: N, cafe_id: 'c1', visited_on: '2026-11-02', migrated: true, created_at: '2026-11-02T12:00:00Z' },
+  ];
+  const cards = buildFeed({ beans: [bean('a')], cafes, visits, brews: [
+    brew('a', '2026-12-30T13:00:00Z', { brewed_on: '2026-12-25', taken_at: '2026-12-25T15:20:00Z' })] });
+  const k = Object.fromEntries(cards.map(c => [c.key, c]));
+  const shot = k['visit:shot'].happened;
+  assert.ok(!shot.untimed);
+  assert.equal(`${shot.getHours()}:${shot.getMinutes()}`, '8:10');
+  assert.ok(k['visit:moved'].happened.untimed);
+  assert.ok(k['visit:old'].happened.untimed && k['visit:old'].at.untimed);
+  const b = cards.find(c => c.kind === 'brews');
+  assert.ok(!b.at.untimed);
+  assert.equal(`${b.at.getDate()} ${b.at.getHours()}:${b.at.getMinutes()}`, '25 10:20');
+});

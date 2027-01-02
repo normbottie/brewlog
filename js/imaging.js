@@ -977,18 +977,18 @@ export async function photoTakenOn(file) {
   return (await photoMeta(file)).day;
 }
 
-/** { day, lat, lng } from a photo's EXIF; each null when it isn't there. */
+/** { day, at, lat, lng } from a photo's EXIF (at: when it was taken, ISO); each null when it isn't there. */
 export async function photoMeta(file) {
   try {
     const buf = new DataView(await file.slice(0, 256 * 1024).arrayBuffer());
     return exifMeta(buf);
-  } catch { return { day: null, lat: null, lng: null }; }
+  } catch { return { day: null, at: null, lat: null, lng: null }; }
 }
 
 export const exifDate = (v) => exifMeta(v).day;
 
 export function exifMeta(v) {
-  const none = { day: null, lat: null, lng: null };
+  const none = { day: null, at: null, lat: null, lng: null };
   if (v.byteLength < 4 || v.getUint16(0) !== 0xFFD8) return none;
   let o = 2;
   while (o + 4 <= v.byteLength) {
@@ -1028,8 +1028,17 @@ function tiffMeta(v, t, end) {
   const ifd0 = read(u32(t + 4));
   const exif = ifd0[0x8769] ? read(ifd0[0x8769]) : {};
   const raw = exif[0x9003] || exif[0x9004] || ifd0[0x0132] || '';
-  const m = /^(\d{4}):(\d{2}):(\d{2})/.exec(raw);
+  const offset = exif[0x9003] ? exif[0x9011] : exif[0x9004] ? exif[0x9012] : exif[0x9010];
+  const m = /^(\d{4}):(\d{2}):(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?/.exec(raw);
   const day = m && m[1] !== '0000' ? `${m[1]}-${m[2]}-${m[3]}` : null;
+  /* The moment it was taken, when the camera says: its wall-clock time, in
+     its own zone when it records one (iPhones do), otherwise this device's. */
+  let at = null;
+  if (day && m[4] !== undefined && +m[4] < 24 && +m[5] < 60) {
+    const clock = `${day}T${m[4]}:${m[5]}:${m[6] || '00'}`;
+    const d = new Date(/^[+-]\d{2}:\d{2}$/.test(offset || '') ? clock + offset : clock);
+    if (!isNaN(d)) at = d.toISOString();
+  }
   let lat = null, lng = null;
   const gps = ifd0[0x8825] ? read(ifd0[0x8825]) : {};
   const deg = (a) => (Array.isArray(a) && a.every(Number.isFinite) ? a[0] + a[1] / 60 + a[2] / 3600 : null);
@@ -1038,5 +1047,5 @@ function tiffMeta(v, t, end) {
     lat = gps[1] === 'S' ? -la : la;
     lng = gps[3] === 'W' ? -lo : lo;
   }
-  return { day, lat, lng };
+  return { day, at, lat, lng };
 }

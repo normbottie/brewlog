@@ -14,6 +14,14 @@ export const localDayOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${
 
 /* A day with no real time behind it (logged for another day): noon local, so
    it sorts inside its day, marked so no one shows "12:00" as if it were true. */
+/* When a photo says it was taken, if that was on the day the post is for
+   (a changed date makes the photo's time beside the point). */
+export function takenOn(iso, day) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  return !isNaN(d) && (!day || localDayOf(d) === day) ? d : null;
+}
+
 export function dayOnly(day) {
   const d = new Date(`${day}T12:00:00`);
   d.untimed = true;
@@ -24,6 +32,8 @@ export function dayOnly(day) {
 export function brewTime(b) {
   const at = new Date(b.created_at || b.updated_at || 0);
   const day = b.brewed_on;
+  const shot = takenOn(b.taken_at, day);
+  if (shot) return shot;
   if (day && /^\d{4}-\d{2}-\d{2}$/.test(day) && day !== localDayOf(at) && day !== (b.created_at || '').slice(0, 10)) {
     return dayOnly(day);   // backdated: noon that day, local
   }
@@ -103,9 +113,12 @@ export function buildFeed({ beans = [], cafes = [], brews = [], visits = [], ord
     if (v.deleted) continue;
     const cafe = cafeById.get(v.cafe_id);
     if (!cafe) continue;
-    const at = v.migrated && v.visited_on ? new Date(`${v.visited_on}T12:00:00`) : new Date(v.created_at || 0);
-    // the visit's day, at the time it was logged if that was the same day
-    const happened = !v.visited_on || (!isNaN(at) && v.visited_on === localDayOf(at)) ? at : dayOnly(v.visited_on);
+    // visits carried over from the old café rows have a day and no time
+    const at = v.migrated && v.visited_on ? dayOnly(v.visited_on) : new Date(v.created_at || 0);
+    /* When it happened: the earliest photo taken that day, if the photos say;
+       else the time it was logged, if that was the same day; else just the day. */
+    const shots = (v.photos || []).map(p => takenOn(p.taken_at, v.visited_on)).filter(Boolean).sort((x, y) => x - y);
+    const happened = shots[0] || (!v.visited_on || (!isNaN(at) && v.visited_on === localDayOf(at)) ? at : dayOnly(v.visited_on));
     cards.push({ key: `visit:${v.id}`, kind: 'visit', user_id: v.user_id, at, happened, visit: v, cafe });
   }
 

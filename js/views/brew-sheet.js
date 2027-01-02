@@ -14,7 +14,7 @@ import {
 } from '../store.js';
 import { h, esc, icon, sheet, toast, confirmSheet, bindRange, thumbIcon } from '../ui.js';
 import { radarSVG, tastingGuide } from '../radar.js';
-import { brewVariants } from '../imaging.js';
+import { brewVariants, photoMeta } from '../imaging.js';
 
 /* The most recent brew's method first, then the handful people actually
    reach for. */
@@ -147,6 +147,8 @@ export async function brewSheet(bean, existing, onDone) {
     </div>`);
 
     const fileEl = node.querySelector('[data-file]');
+    let dateTouched = false;
+    node.querySelector('[data-date]').addEventListener('input', () => { dateTouched = true; });
     const previewEl = node.querySelector('[data-preview]');
     const emptyEl = node.querySelector('[data-empty]');
     const imgStatus = node.querySelector('[data-imgstatus]');
@@ -169,7 +171,13 @@ export async function brewSheet(bean, existing, onDone) {
       if (!file) return;
       imgStatus.innerHTML = '<span class="busy"><span class="spinner"></span>Preparing…</span>';
       try {
-        pending = await brewVariants(file);
+        const [variants, meta] = await Promise.all([brewVariants(file), photoMeta(file)]);
+        pending = variants;
+        /* When the photo was taken, for the feed. A new brew whose date
+           nobody has changed takes the photo's day too, as visits do. */
+        const dateEl = node.querySelector('[data-date]');
+        if (meta.day && isNew && !dateTouched && meta.day !== dateEl.value) dateEl.value = meta.day;
+        brew.taken_at = meta.at || null;
         if (previewURL) URL.revokeObjectURL(previewURL);
         previewURL = URL.createObjectURL(pending.thumb);
         showPreview(previewURL);

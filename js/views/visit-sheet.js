@@ -163,7 +163,7 @@ export function photoPicker(node, visit, added, urls = [], { onTaken, onPhotos }
         const [v, meta] = await Promise.all([brewVariants(file), photoMeta(file)]);
         const url = URL.createObjectURL(v.thumb);
         urls.push(url);
-        added.push({ ...v, url, taken: meta.day, loc: meta.lat !== null ? { lat: meta.lat, lng: meta.lng } : null });
+        added.push({ ...v, url, taken: meta.day, takenAt: meta.at, loc: meta.lat !== null ? { lat: meta.lat, lng: meta.lng } : null });
       } catch (err) {
         toast(err.message || 'Could not read a photo');
       }
