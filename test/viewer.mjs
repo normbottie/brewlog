@@ -77,28 +77,28 @@ s = await state();
 check('swiping left moves to the next photo', s.count === '2 / 3' && s.top === '1', s);
 check('the deck re-shapes to the landscape photo', s.shape > 1.3 && Math.abs(s.deckShape - s.shape) < 0.05, s);
 await page.screenshot({ path: `${OUT}/viewer-2.png` });
-// halfway through a swipe back, the last photo is coming in from the left over the top one
+// swiping back pulls the photo at the back out from under the stack, then over the top
 await page.mouse.move(box.x, box.y);
 await page.mouse.down();
-const lefts = [];
-for (let i = 1; i <= 6; i++) {
-  await page.mouse.move(box.x + 120 * i / 6, box.y);
-  lefts.push(await page.$eval('.pv .deck-card[data-k="0"]', c => [Math.round(c.getBoundingClientRect().left), getComputedStyle(c).transitionDuration]));
+const W = await page.$eval('.pv .fc-deck', d => d.offsetWidth);
+const poses = [];
+for (let i = 1; i <= 16; i++) {
+  await page.mouse.move(box.x + W * 0.9 * i / 16, box.y);
+  poses.push(await page.evaluate(() => {
+    const cs = [...document.querySelectorAll('.pv .deck-card')];
+    const prev = cs[0], cur = cs[1];
+    const r = prev.getBoundingClientRect();
+    return { left: Math.round(r.left), op: getComputedStyle(prev).opacity, tr: getComputedStyle(prev).transitionDuration,
+      over: Number(prev.style.zIndex) > Number(cur.style.zIndex), curStill: cur.style.transform === '' };
+  }));
+  if (i === 4) await page.screenshot({ path: `${OUT}/viewer-back-under.png` });
+  if (i === 12) await page.screenshot({ path: `${OUT}/viewer-back-over.png` });
 }
-// each step the same distance as the finger's, with nothing easing behind it
-const steps = lefts.slice(2).map(([l], i) => l - lefts[i + 1][0]);
-check('swiping back: the photo keeps pace with the finger, no easing to stutter', lefts.every(([, d]) => /^0s/.test(d)) && steps.every(d => d > 0) && Math.max(...steps) - Math.min(...steps) <= 3, lefts);
-await page.waitForTimeout(200);
-const mid = await page.evaluate(() => {
-  const cs = [...document.querySelectorAll('.pv .deck-card')];
-  const prev = cs[0], cur = cs[1];
-  return { prevLeft: prev.getBoundingClientRect().left, curLeft: cur.getBoundingClientRect().left,
-    prevOver: Number(prev.style.zIndex) > Number(cur.style.zIndex), curStill: cur.style.transform === '' };
-});
-await page.screenshot({ path: `${OUT}/viewer-back.png` });
-check('swiping back: the last photo follows the finger in from the left, on top', mid.prevLeft < mid.curLeft && mid.prevOver, mid);
-check('and the top photo stays put under it', mid.curStill, mid);
-for (let i = 1; i <= 6; i++) await page.mouse.move(box.x + 120 + 60 * i / 6, box.y);
+check('swiping back: the back photo never disappears', poses.every(p => p.op === '1'), poses.map(p => p.op));
+check('it starts out under the top photo, moving left', !poses[2].over && poses[2].left < poses[0].left, poses.slice(0, 3));
+check('and ends over it', poses[15].over, poses[15]);
+check('exactly with the finger: nothing easing behind it', poses.every(p => /^0s/.test(p.tr)), poses.map(p => p.tr));
+check('the top photo stays put', poses.every(p => p.curStill));
 await page.mouse.up();
 await page.waitForTimeout(700);
 s = await state();

@@ -70,9 +70,38 @@ export function bindDeck(deck, { start = 0 } = {}) {
   }
   place(false);
 
+  /* Swiping back pulls the photo at the back of the stack out from under it,
+     like the bottom card of a deck: out to the left from behind the top photo
+     (first half of the swipe), then over it into place (second half). It
+     follows the finger exactly, with no easing to stutter, and never vanishes
+     from where it sat. */
+  const clear = () => ({ x: -deck.offsetWidth * 1.05, r: -10, s: 0.96 });
+  let backTop = false;   // has it come over the top photo yet?
+  const backPose = (c, p) => {
+    const rel = (cards.indexOf(c) - top + n) % n;
+    const [dx1, dx2] = mini ? [6, 11] : [14, 26];
+    const rest = rel === 1 ? { x: dx1, r: 4, s: 0.96 } : { x: dx2, r: 8, s: 0.92 };
+    const mid = clear();
+    const lerp = (a, b, q) => a + (b - a) * q;
+    const [from, to, q] = p < 0.5 ? [rest, mid, p / 0.5] : [mid, { x: 0, r: 0, s: 1 }, (p - 0.5) / 0.5];
+    backTop = p >= 0.5;
+    c.style.transition = 'none';
+    c.style.zIndex = backTop ? String(n + 1) : String(n - rel);
+    c.style.opacity = rel <= 2 ? '1' : String(Math.min(1, p * 4));   // one hidden at the back of a big stack fades in
+    c.style.transform = `translateX(${lerp(from.x, to.x, q)}px) rotate(${lerp(from.r, to.r, q)}deg) scale(${lerp(from.s, to.s, q)})`;
+  };
+  // from behind the top photo to clear of it, then on (or back under) in one more move
+  const viaClear = (c, then) => {
+    const m = clear();
+    c.style.transition = 'transform .14s ease-out, opacity .14s';
+    c.style.opacity = '1';
+    c.style.transform = `translateX(${m.x}px) rotate(${m.r}deg) scale(${m.s})`;
+    setTimeout(then, 140);
+  };
+
   let x0 = null, y0 = 0, dx = 0, dragging = false, swallow = false;
   deck.addEventListener('pointerdown', (e) => {
-    x0 = e.clientX; y0 = e.clientY; dx = 0; dragging = false;
+    x0 = e.clientX; y0 = e.clientY; dx = 0; dragging = false; backTop = false;
   });
   // a mouse drag would otherwise start dragging the link or image itself
   deck.addEventListener('dragstart', (e) => e.preventDefault());
@@ -89,17 +118,10 @@ export function bindDeck(deck, { start = 0 } = {}) {
       if (prev !== c) { prev.style.transition = 'none'; one(prev); }
       c.style.transition = 'scale .15s';
       c.style.transform = `translateX(${dx}px) rotate(${dx / 18}deg)`;
-    } else {                             // the last photo follows it back in from the left, where it went
+    } else {                             // the photo at the back comes out from under the stack
       c.style.transition = 'scale .15s';
       c.style.transform = '';
-      const p = Math.min(1, dx / (deck.offsetWidth * 1.1));
-      /* Exactly under the finger: any easing here restarts on every move and
-         the photo stutters after it. It fades in as it comes, so one that was
-         showing at the back of a small stack doesn't visibly jump out. */
-      prev.style.transition = 'none';
-      prev.style.zIndex = String(n + 1);
-      prev.style.opacity = String(Math.min(1, p * 5));
-      prev.style.transform = `translateX(${-deck.offsetWidth * 1.1 * (1 - p)}px) rotate(${-14 * (1 - p)}deg)`;
+      backPose(prev, Math.min(1, dx / (deck.offsetWidth * 0.9)));
     }
   });
   const end = () => {
@@ -107,12 +129,9 @@ export function bindDeck(deck, { start = 0 } = {}) {
     x0 = null;
     if (!dragging) return;
     swallow = true; setTimeout(() => { swallow = false; }, 0);
-    if (dx > 0 && dx < 60) {             // not far enough back: it goes out again to the left
-      if (n <= 3) { place(); return; }   // it shows behind the stack: straight back there
+    if (dx > 0 && dx < 60) {             // not far enough: it goes back under the stack, the way it came
       const prev = cards[(top - 1 + n) % n];
-      prev.style.transition = 'transform .2s ease-in';
-      prev.style.transform = `translateX(${-deck.offsetWidth * 1.1}px) rotate(-14deg)`;
-      setTimeout(() => place(false), 200);
+      if (backTop) viaClear(prev, () => place()); else place();
       return;
     }
     if (Math.abs(dx) < 60) { place(); return; }
@@ -121,11 +140,15 @@ export function bindDeck(deck, { start = 0 } = {}) {
       c.style.transition = 'transform .2s ease-in';
       c.style.transform = `translateX(${-deck.offsetWidth * 1.1}px) rotate(-14deg)`;
       setTimeout(() => { top = (top + 1) % n; place(); }, 190);
-    } else {                             // to the right: the last one settles on top from where the finger left it
-      top = (top - 1 + n) % n;
-      cards[top].style.zIndex = String(n + 1);
-      place();
-      setTimeout(() => { cards[top].style.zIndex = String(n); }, 300);
+    } else {                             // to the right: it comes the rest of the way over the top
+      const settle = () => {
+        top = (top - 1 + n) % n;
+        cards[top].style.zIndex = String(n + 1);
+        place();
+        setTimeout(() => { cards[top].style.zIndex = String(n); }, 300);
+      };
+      const prev = cards[(top - 1 + n) % n];
+      if (backTop) settle(); else viaClear(prev, settle);   // still under the top photo: clear it first
     }
   };
   deck.addEventListener('pointerup', end);

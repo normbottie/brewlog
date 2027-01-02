@@ -11,7 +11,7 @@
    (about a second at most), and if that's newer, waits for the new files
    before showing the page. Offline or slow, it opens the saved copy as before. */
 
-const VERSION = 'brewlog-v78';   // js/version.js says the same: a test holds them together
+const VERSION = 'brewlog-v79';   // js/version.js says the same: a test holds them together
 const SHELL = `${VERSION}-shell`;
 
 const SHELL_FILES = [
